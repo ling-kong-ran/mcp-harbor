@@ -187,5 +187,38 @@ class Tests(unittest.TestCase):
    self.assertTrue(guard.ready('godot'));self.assertIn('HNetCfg.FwPolicy2',run.call_args[0][0][-1])
   value['remote'].pop()
   with patch('native_process.subprocess.run',return_value=subprocess.CompletedProcess([],0,stdout=json.dumps(value))):self.assertFalse(guard.ready('godot'))
+ def test_godot_import_honors_script_project_subdir_and_skips_missing_project_file(self):
+  from native_script import script_request
+  project=self.config['native']['projects'][0]
+  project['godot_subdir']='bridges/godot';project['allow_scripts']=True
+  (self.project/'bridges/godot').mkdir(parents=True)
+  sub=self.project/'tools/vfx_verify/godot';sub.mkdir(parents=True)
+  (sub/'project.godot').write_text('config_version=5\n',encoding='utf-8')
+  (sub/'capture.gd').write_text('extends SceneTree\n',encoding='utf-8')
+  self.config['native']['godot_executable']='C:/fixture/Godot-LocalGpu.exe'
+  launched=[]
+  class FakeProcess:
+   def wait(self,timeout=None):return 0
+   def stop(self):pass
+   def close(self):pass
+  def factory(args,cwd,log):
+   launched.append((args,cwd));return FakeProcess()
+  self.control.process_factory=factory
+  # Script with project_subdir imports that subdir's project.godot, not godot_subdir.
+  self.control.import_godot({'id':'job1','operation':'script','arguments':{'project_subdir':'tools/vfx_verify/godot'}},project,self.project)
+  self.assertEqual(len(launched),1)
+  self.assertEqual(launched[0][1],sub)
+  self.assertIn(str(sub),launched[0][0])
+  # Script without project_subdir skips import when configured godot_subdir has no project.godot.
+  self.control.import_godot({'id':'job2','operation':'script','arguments':{}},project,self.project)
+  self.assertEqual(len(launched),1)
+  # Scene capture still requires project.godot in godot_subdir.
+  with self.assertRaisesRegex(ValueError,'no project\\.godot'):
+   self.control.import_godot({'id':'job3','operation':'capture','arguments':{}},project,self.project)
+  # script_request resolves both root-relative and project_subdir-relative script paths safely.
+  self.assertEqual(script_request(self.control,project,self.project,'script',{'project_subdir':'tools/vfx_verify/godot','script':'capture.gd'}),sub/'capture.gd')
+  self.assertEqual(script_request(self.control,project,self.project,'script',{'project_subdir':'tools/vfx_verify/godot','script':'tools/vfx_verify/godot/capture.gd'}),sub/'capture.gd')
+  with self.assertRaises(ValueError):
+   script_request(self.control,project,self.project,'script',{'project_subdir':'tools/vfx_verify/godot','script':'../capture.gd'})
 
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -384,6 +384,13 @@ class Bridge:
             return self.public(job)
 
     def cancel(self, ident):
+        with self.lock:
+            is_bridge_job = ident in self.jobs
+        if not is_bridge_job:
+            with self.native.lock:
+                native_job = self.native.jobs.get(ident)
+            if native_job and native_job.get('engine') == 'test':
+                return self.native.cancel_test(ident)
         with self.native.capacity.operation(('workflow-job',ident)):
             self._inspect(ident)
             job = self.jobs[ident]
@@ -509,6 +516,11 @@ def make_handler(bridge):
                 if self.command == 'POST' and route == '/v1/unity/stop': return self.send_json(200, bridge.native.unity.stop(**self.body()))
                 if self.command == 'POST' and route == '/v1/unity/tools': return self.send_json(200, bridge.native.unity.tools(**self.body()))
                 if self.command == 'POST' and route == '/v1/unity/call': return self.send_json(200, bridge.native.unity.call(**self.body()))
+                if self.command == 'POST' and route == '/v1/unreal/start': return self.send_json(200, bridge.native.unreal.start(**self.body()))
+                if self.command == 'POST' and route == '/v1/unreal/state': return self.send_json(200, bridge.native.unreal.state(**self.body()))
+                if self.command == 'POST' and route == '/v1/unreal/stop': return self.send_json(200, bridge.native.unreal.stop(**self.body()))
+                if self.command == 'POST' and route == '/v1/unreal/tools': return self.send_json(200, bridge.native.unreal.tools(**self.body()))
+                if self.command == 'POST' and route == '/v1/unreal/call': return self.send_json(200, bridge.native.unreal.call(**self.body()))
                 if self.command == 'GET' and route == '/v1/tripo/status': return self.send_json(200, bridge.tripo.status())
                 if self.command == 'GET' and route == '/v1/tripo/tools': return self.send_json(200, bridge.tripo.tools())
                 if self.command == 'POST' and route == '/v1/tripo/call': return self.send_json(200, bridge.tripo.call(**self.body()))

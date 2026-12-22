@@ -31,7 +31,7 @@ def inside(root,relative):
         if part.exists() and (part.is_symlink() or getattr(part.stat(),'st_file_attributes',0)&0x400):raise ValueError('Links and reparse points are not exposed.')
     if not file.resolve().is_relative_to(root.resolve()):raise ValueError('Path is outside the project.')
     return file
-PRIVATE_KEYS={'path_absolute','filepath','device','devices','gpu','gpus','cpu','cpus','vram','ram','hostname','computername','username','ip','ipv4','ipv6','public_ip','private_ip','address','mac','mac_address','network','networks','interfaces','adapters','hardware','hardware_info','hardware_model','device_name','adapter_name','environment','system_info','system','platform','os','version','driver','driver_version','serial','serial_number','log','logs','stdout','stderr'}
+PRIVATE_KEYS={'path_absolute','filepath','device','devices','gpu','gpus','cpu','cpus','vram','ram','ram_total_gb','ram_avail_gb','hostname','computername','username','ip','ipv4','ipv6','public_ip','private_ip','address','mac','mac_address','network','networks','interfaces','adapters','hardware','hardware_info','hardware_model','device_name','adapter_name','environment','system_info','system','platform','os','version','driver','driver_version','serial','serial_number','log','logs','stdout','stderr'}
 PACKAGE_JSON_NAMES={'manifest.json','packages-lock.json','package.json','package-lock.json'}
 def private_text(value):
     value=re.sub(r'(?i)\b[A-Z]:[\\/][^\n\r\"\']*','[local path]',value)
@@ -75,11 +75,14 @@ class NativeControl:
         self.lock = threading.RLock()
         self.capacity = RenderCapacity(config.get('native', {}).get('render_concurrency'))
         self.blenders = {}
+        self.test_processes = {}
         self.jobs={};self.plans={}
         from native_vroid import VroidProjects
         self.vroid=VroidProjects(self)
         from native_unity import UnityProjects
         self.unity=UnityProjects(self)
+        from native_unreal import UnrealProjects
+        self.unreal=UnrealProjects(self)
         self.privacy_setup={'status':'idle'}
         for f in (self.root/'jobs').glob('*.json'):
             try:
@@ -100,6 +103,7 @@ class NativeControl:
             row={k:p[k] for k in ('id','name','enabled')}
             row['sync_policy']=p.get('sync_policy','local_review')
             row['allow_scripts']=p.get('allow_scripts',False)
+            row['allow_tests']=bool(p.get('allow_tests',False))
             if p['id'] in self.config.get('native',{}).get('media_tools',{}).get('project_ids',[]) and row['allow_scripts']:
                 row['media_tools']=['python','node','ffmpeg','ffprobe','chromium']
             row['git']={k:p.get('git',{}).get(k,d) for k,d in [('enabled',False),('remote','origin'),('branch','main'),('auto_pull_before_render',False)]}
@@ -108,7 +112,11 @@ class NativeControl:
                 row['scratch']=p['id'].startswith('scratch.')
                 row['blender_running']=p['id'] in self.running_blenders()
                 row['vroid_running']=self.vroid.running(pathlib.Path(p['root']).resolve())
-                row.update(root=p['root'],godot_subdir=p.get('godot_subdir','client'),unity_subdir=p.get('unity_subdir',''),project_types=[])
+                row['unreal_running']=self.unreal.running(pathlib.Path(p['root']).resolve())
+                row.update(root=p['root'],godot_subdir=p.get('godot_subdir','client'),unity_subdir=p.get('unity_subdir',''),
+                           unreal_subdir=p.get('unreal_subdir',''),
+                           test_python=p.get('test_python',''),test_subdir=p.get('test_subdir',''),
+                           test_isolated=bool(row['allow_tests'] and self.guard.ready('test-'+p['id'])),project_types=[])
                 root=pathlib.Path(p['root']).resolve()
                 for engine,subdir in [('godot',row['godot_subdir']),('godot',''),('unity',row['unity_subdir'])]:
                     try:
@@ -116,6 +124,13 @@ class NativeControl:
                         valid=(folder/'project.godot').is_file() if engine=='godot' else all((folder/name).is_dir() for name in ('Assets','Packages','ProjectSettings'))
                         if valid and engine not in row['project_types']:row['project_types'].append(engine)
                     except (OSError,ValueError):pass
+                try:
+                    unreal_dir=inside(root,row['unreal_subdir']) if row['unreal_subdir'] else root
+                    if (any(unreal_dir.glob('*.uproject')) or any(root.glob('*.uproject'))) and 'unreal' not in row['project_types']:
+                        row['project_types'].append('unreal')
+                    if ((root/'pytest.ini').is_file() or (root/'pyproject.toml').is_file() or (root/'tests').is_dir()) and 'python' not in row['project_types']:
+                        row['project_types'].append('python')
+                except OSError:pass
             values.append(row)
         return values
     def workspace(self, session_id):
@@ -173,6 +188,7 @@ class NativeControl:
     def reap_editors(self):
         self.unity.reap()
         self.vroid.reap()
+        self.unreal.reap()
         with self.lock:
             running = {job['project_id'] for job in self.jobs.values()
                        if job['engine'] == 'blender' and job['status'] == 'running'}
@@ -237,22 +253,35 @@ class NativeControl:
             yield project, root
 
     def manage_project(self,value):
-        if set(value)-{'id','name','root','godot_subdir','unity_subdir','enabled','sync_policy','allow_scripts','git'}:raise ValueError('Unexpected project settings.')
+        if set(value)-{'id','name','root','godot_subdir','unity_subdir','unreal_subdir','enabled','sync_policy','allow_scripts','allow_tests','test_python','test_subdir','git'}:raise ValueError('Unexpected project settings.')
         if not re.fullmatch('[a-z0-9][a-z0-9_-]{0,63}',value.get('id','')):raise ValueError('Invalid project id.')
         if not isinstance(value.get('root'),str) or not pathlib.Path(value['root']).is_absolute():raise ValueError('Use an absolute local project directory.')
         root=pathlib.Path(value['root']).resolve()
         if not root.is_dir() or root.parent==root or len(root.parts)<3:raise ValueError('Select a specific existing project folder.')
-        sub=clean_relative(value.get('godot_subdir','client'))
+        raw_godot=value.get('godot_subdir','client')
+        sub=clean_relative(raw_godot) if raw_godot else ''
         item={'id':value['id'],'name':str(value.get('name') or value['id'])[:100],'root':str(root),'godot_subdir':sub,'enabled':bool(value.get('enabled',True))}
         with self.lock:
             projects=self.config.setdefault('native',{}).setdefault('projects',[])
             previous=next((p for p in projects if p['id']==item['id']),None)
             unity_subdir=value.get('unity_subdir',(previous or {}).get('unity_subdir',''))
             item['unity_subdir']=clean_relative(unity_subdir) if unity_subdir else ''
+            unreal_subdir=value.get('unreal_subdir',(previous or {}).get('unreal_subdir',''))
+            item['unreal_subdir']=clean_relative(unreal_subdir) if unreal_subdir else ''
             item['sync_policy']=value.get('sync_policy',(previous or {}).get('sync_policy','local_review'))
             if item['sync_policy'] not in ('remote_wins','local_review'):raise ValueError('Invalid sync policy.')
             if 'allow_scripts' in value and type(value['allow_scripts'])is not bool:raise ValueError('allow_scripts must be boolean.')
             item['allow_scripts']=value.get('allow_scripts',(previous or {}).get('allow_scripts',False))
+            if 'allow_tests' in value and type(value['allow_tests'])is not bool:raise ValueError('allow_tests must be boolean.')
+            item['allow_tests']=value.get('allow_tests',(previous or {}).get('allow_tests',False))
+            test_py=value.get('test_python',(previous or {}).get('test_python',''))
+            if test_py:
+                if not isinstance(test_py,str) or not pathlib.Path(test_py).is_absolute():raise ValueError('Use an absolute local path for test_python.')
+                item['test_python']=str(pathlib.Path(test_py).resolve())
+            else:
+                item['test_python']=''
+            test_sub=value.get('test_subdir',(previous or {}).get('test_subdir',''))
+            item['test_subdir']=clean_relative(test_sub) if test_sub else ''
             item['git']=copy.deepcopy(value.get('git',(previous or {}).get('git',{})))
             git=item['git']
             if not isinstance(git,dict) or set(git)-{'enabled','remote','branch','auto_pull_before_render'}:raise ValueError('Invalid Git settings.')
@@ -293,6 +322,7 @@ class NativeControl:
             engines.append(row)
         engines.append(self.vroid.status())
         engines.append(self.unity.status())
+        engines.append(self.unreal.status())
         result={'engines':engines,'projects':self.projects(local),'shell_exposed':False,'raw_code_tool_exposed':any(p.get('allow_scripts') for p in self.projects()),'project_code_executes_locally':True}
         if local:
             result['render_capacity']=self.capacity.status()
@@ -305,15 +335,22 @@ class NativeControl:
             self.privacy_setup={'status':'checking'}
         def setup():
             try:
-                engines=[engine for engine in ('godot','blender','vroid','unity','unity-cli') if self.config.get('native',{}).get(engine.replace('-','_')+'_executable')]
+                engines=[engine for engine in ('godot','blender','vroid','unity','unity-cli','unreal','unreal-cmd') if self.config.get('native',{}).get(engine.replace('-','_')+'_executable')]
                 if self.config.get('native',{}).get('go_executable'):engines.append('go')
                 engines+=['media-'+name for name in ('python','node','ffmpeg','ffprobe','chromium') if self.config.get('native',{}).get('media_tools',{}).get(name+'_executable')]
                 engines+=['server-'+key for key in self.config.get('native',{}).get('server_executables',{})]
+                for proj in self.config.get('native',{}).get('projects',[]):
+                    if proj.get('allow_tests') and (proj.get('test_python') or self.config.get('native',{}).get('default_test_python')):
+                        engines.append('test-'+proj['id'])
                 if all(self.guard.ready(engine) for engine in engines):
                     self.privacy_setup={'status':'ready'};return
                 self.privacy_setup={'status':'awaiting_permission'}
                 script=str(pathlib.Path(__file__).parent/'Setup-Native-Privacy.ps1')
-                command="$ErrorActionPreference='Stop'; try { $nativeSetup = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','\""+script.replace("'","''")+"\"') -WindowStyle Hidden -Wait -PassThru; exit $nativeSetup.ExitCode } catch { exit 1 }"
+                cfg_file=str(self.config.get('_config_file') or '')
+                arg_parts=["'-NoProfile'","'-ExecutionPolicy'","'Bypass'","'-File'",'\'"'+script.replace("'","''")+'"\'']
+                if cfg_file:
+                    arg_parts+=["'-ConfigPath'",'\'"'+cfg_file.replace("'","''")+'"\'']
+                command="$ErrorActionPreference='Stop'; try { $nativeSetup = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @("+','.join(arg_parts)+") -WindowStyle Hidden -Wait -PassThru; exit $nativeSetup.ExitCode } catch { exit 1 }"
                 p=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',command],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=0x08000000,timeout=600)
                 ready=p.returncode==0 and all(self.guard.ready(engine) for engine in engines)
                 self.privacy_setup={'status':'ready' if ready else 'failed','message':'Network privacy is ready.' if ready else 'Windows administrator permission was not granted or setup failed. Select Set up network privacy to retry.'}
@@ -570,9 +607,16 @@ class NativeControl:
     def queue(self,body):
         project_id=body.get('project_id');project,root=self.project(project_id);engine=body.get('engine');operation=body.get('operation');args=body.get('arguments',{})
         pulls_first=bool(project.get('git',{}).get('enabled') and project.get('git',{}).get('auto_pull_before_render'))
-        if engine not in ('godot','blender','git') or not isinstance(args,dict):raise ValueError('Invalid native task.')
+        if engine not in ('godot','blender','git','test') or not isinstance(args,dict):raise ValueError('Invalid native task.')
         if engine=='git':
             if operation not in ('pull','fetch') or args or not project.get('git',{}).get('enabled'):raise ValueError('Git operation is unavailable for this project.')
+        elif engine=='test':
+            if operation!='pytest':raise ValueError('Only offline pytest execution is exposed.')
+            if not project.get('allow_tests'):raise ValueError('Offline test execution is disabled for this project.')
+            from native_test import validate_test_args, project_test_python
+            if not project_test_python(self.config.get('native',{}),project):raise ValueError('Project test Python environment is not configured.')
+            validate_test_args(project,root,args,allow_missing=pulls_first)
+            self.guard.require('test-'+project_id)
         elif engine=='blender':
             self.validate_blender(operation,args,root,allow_missing=pulls_first)
             if self.blender_scripts(operation,args) and not project.get('allow_scripts'):raise ValueError('Project script access is disabled on the local management page.')
@@ -581,7 +625,7 @@ class NativeControl:
             script_request(self,project,root,operation,args,allow_missing=pulls_first)
         elif operation!='capture':raise ValueError('Godot operation is not exposed.')
         else:self.validate_godot(project,root,args,allow_missing=pulls_first)
-        if engine!='git':self.guard.require(engine)
+        if engine not in ('git','test'):self.guard.require(engine)
         request_id=body.get('request_id')
         if not isinstance(request_id,str) or not HEX.fullmatch(request_id):raise ValueError('Provide a 32-character request_id.')
         fingerprint=hashlib.sha256(json.dumps({'project_id':project_id,'engine':engine,'operation':operation,'arguments':args},sort_keys=True).encode()).hexdigest()
@@ -593,7 +637,9 @@ class NativeControl:
             job={'id':uuid.uuid4().hex,'request_id':request_id,'fingerprint':fingerprint,'project_id':project_id,'engine':engine,'operation':operation,'arguments':args,'status':'queued','created_at':time.time(),'artifacts':[]}
             job.update(attempt_fields(previous))
             self.jobs[job['id']]=job;self.save_job(job)
-            threading.Thread(target=self.run,args=(job,),daemon=True).start()
+            key = (engine, root, project_id) if engine != 'git' else None
+            ticket = self.capacity.reserve(root, key)
+            threading.Thread(target=self.run,args=(job,ticket,root),daemon=True).start()
             return self.public_job(job)
     def validate_godot(self,project,root,args,allow_missing=False):
         if set(args)-{'scene','width','height','wait_seconds','renderer','user_args'}:raise ValueError('Unexpected Godot capture fields.')
@@ -643,15 +689,18 @@ class NativeControl:
         if operation=='render' and args.get('engine','cycles') not in ('cycles','eevee'):raise ValueError('Only GPU render engines are exposed.')
         if 'lens' in args and (type(args['lens'])not in (int,float) or not 1<=args['lens']<=500):raise ValueError('Invalid camera lens.')
         if 'replace' in args and type(args['replace'])is not bool:raise ValueError('replace must be boolean.')
-    def run(self,job):
-        if job['status']=='cancelled':return
+    def run(self,job,ticket=None,reserved_root=None):
+        if job['status']=='cancelled':
+            if ticket is not None and reserved_root is not None:self.capacity.release_ticket(reserved_root,ticket)
+            return
         stage='operation'
         root=self.root
         try:
             ident=job['project_id']
             engine = job['engine'] if job['engine']!='git' else None
-            with self.operation(ident,engine,queue=True,cancelled=lambda:job['status']=='cancelled') as (project,root):
-                if job['engine']!='git':self.guard.require(job['engine'])
+            with self.operation(ident,engine,queue=True,cancelled=lambda:job['status']=='cancelled',ticket=ticket) as (project,root):
+                if job['engine']=='test':self.guard.require('test-'+ident)
+                elif job['engine']!='git':self.guard.require(job['engine'])
                 with self.lock:
                     if job['status']=='cancelled':return
                     job['status']='running';self.save_job(job)
@@ -664,13 +713,16 @@ class NativeControl:
                     job['result']=git.pull(job['id']) if job['operation']=='pull' else {'fetched':True,'head':git.fetch()}
                     with self.lock:job['status']='succeeded';self.save_job(job)
                     return
-                if project.get('git',{}).get('enabled') and project['git'].get('auto_pull_before_render') and (job['engine']=='godot' or job['operation'] in ('open','execute_code','run_script','render','batch')):
+                if project.get('git',{}).get('enabled') and project['git'].get('auto_pull_before_render') and (job['engine'] in ('godot','test') or job['operation'] in ('open','execute_code','run_script','render','batch')):
                     stage='git_sync'
                     from native_git import git_for
                     git_update=git_for(self,project,root).pull(job['id'])
                     stage='operation'
-                if job['engine']=='blender' and self.blender_scripts(job['operation'],job['arguments']) and not project.get('allow_scripts'):raise ValueError('Project script access is disabled.')
-                if job['engine']=='godot' and job['operation']=='script':
+                if job['engine']=='test':
+                    from native_test import run_offline_pytest
+                    run_offline_pytest(self,job,project,root,output_dir)
+                elif job['engine']=='blender' and self.blender_scripts(job['operation'],job['arguments']) and not project.get('allow_scripts'):raise ValueError('Project script access is disabled.')
+                elif job['engine']=='godot' and job['operation']=='script':
                     from native_script import run_script
                     self.import_godot(job,project,root)
                     run_script(self,job,project,root,output_dir)
@@ -687,10 +739,17 @@ class NativeControl:
                     self.run_blender(job,root,output_dir)
                 if git_update is not None:job.setdefault('result',{})['git_update']=git_update
                 with self.lock:
-                    if job['status']!='cancelled':job['status']='failed' if job['engine']=='blender' and (job.get('result',{}).get('executed') is False or job.get('result',{}).get('partial_success')) else 'succeeded'
-                    if job['status']=='failed':job['error']='Blender reported an operation failure. See result for filtered diagnostics.';job['error_stage']='operation'
+                    if job['status']!='cancelled':
+                        if job['engine']=='test':
+                            job['status']='succeeded' if job.get('result',{}).get('exit_code')==0 else 'failed'
+                            if job['status']=='failed':job['error']='Offline pytest reported test failures. See result for filtered summary.';job['error_stage']='operation'
+                        else:
+                            job['status']='failed' if job['engine']=='blender' and (job.get('result',{}).get('executed') is False or job.get('result',{}).get('partial_success')) else 'succeeded'
+                            if job['status']=='failed':job['error']='Blender reported an operation failure. See result for filtered diagnostics.';job['error_stage']='operation'
                     self.save_job(job)
         except Exception as error:
+            with self.lock:
+                if job['status']=='cancelled':return
             import logging;logging.exception('Native task failed')
             with self.lock:
                 if job['status']=='cancelled':return
@@ -701,8 +760,17 @@ class NativeControl:
                 job['error']='Project Git synchronization failed before the native operation started. Check the local Git connection and proxy, then retry.' if stage=='git_sync' else 'Native operation failed. Check the local management page and application log.'
                 job['error_stage']=stage
                 self.save_job(job)
+        finally:
+            if ticket is not None and reserved_root is not None:
+                self.capacity.release_ticket(reserved_root,ticket)
     def import_godot(self,job,project,root):
-        client=inside(root,project.get('godot_subdir','client'));folder=self.root/'runs'/job['id'];folder.mkdir(parents=True,exist_ok=True)
+        subdir=job.get('arguments',{}).get('project_subdir') if job.get('operation')=='script' else None
+        target=subdir or project.get('godot_subdir','client')
+        client=inside(root,target) if target else root
+        if not (client/'project.godot').is_file():
+            if job.get('operation')=='script':return
+            raise ValueError('Configured Godot directory has no project.godot.')
+        folder=self.root/'runs'/job['id'];folder.mkdir(parents=True,exist_ok=True)
         executable=self.config['native']['godot_executable']
         # Import synchronized textures/models before opening the runtime scene.
         # Recovery mode keeps editor tool scripts/plugins disabled during import.
@@ -803,6 +871,21 @@ class NativeControl:
                         process.stop()
                         process.close()
                 self.save_job(job)
+            self.capacity.notify()
+            return self.public_job(job)
+    def cancel_test(self,ident):
+        with self.lock:
+            job=self.jobs.get(ident)
+            if not job or job['engine']!='test':raise ValueError('Unknown test task.')
+            self.project(job['project_id'])
+            if job['status'] in ('queued','running'):
+                job['status']='cancelled'
+                process=self.test_processes.pop(ident,None)
+                if process:
+                    try:process.stop()
+                    except Exception:pass
+                self.save_job(job)
+            self.capacity.notify()
             return self.public_job(job)
     def job_status(self,ident):
         with self.lock:

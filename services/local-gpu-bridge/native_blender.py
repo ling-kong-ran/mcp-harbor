@@ -1,6 +1,96 @@
 """Restricted Blender command worker. Loaded only in the managed Blender instance."""
-import bpy,json,pathlib,sys,math,os,contextlib,shutil
+import ast,bpy,builtins,io,json,pathlib,sys,math,os,contextlib,shutil
 from mathutils import Vector
+
+BLOCKED_CODE_MODULES={
+    'ctypes','subprocess','socket','http','urllib','requests','httpx','ssl','ftplib',
+    'smtplib','telnetlib','webbrowser','winreg','msvcrt','_winapi','multiprocessing',
+    'pty','fcntl','paramiko','aiohttp','websockets','asyncio',
+}
+BLOCKED_OS_ATTRS={'system','popen','startfile','spawnl','spawnle','spawnlp','spawnlpe','spawnv','spawnve','spawnvp','spawnvpe','execl','execle','execlp','execlpe','execv','execve','execvp','execvpe'}
+
+def check_inline_code(code):
+    try:
+        tree=ast.parse(code,'<remote-blender>','exec')
+    except SyntaxError:
+        return  # Let exec() report normal SyntaxError diagnostic with line number
+    for node in ast.walk(tree):
+        if isinstance(node,ast.Import):
+            for alias in node.names:
+                top=alias.name.split('.')[0]
+                if top in BLOCKED_CODE_MODULES:
+                    raise PermissionError('Module is blocked in inline Blender execute_code: '+top)
+        elif isinstance(node,ast.ImportFrom):
+            top=(node.module or '').split('.')[0]
+            if top in BLOCKED_CODE_MODULES:
+                raise PermissionError('Module is blocked in inline Blender execute_code: '+top)
+        elif isinstance(node,ast.Call):
+            fn=node.func
+            if isinstance(fn,ast.Name) and fn.id=='__import__':
+                raise PermissionError('Dynamic __import__ is blocked in inline Blender execute_code.')
+            if isinstance(fn,ast.Attribute):
+                if fn.attr in BLOCKED_OS_ATTRS or fn.attr in ('expanduser','home','import_module'):
+                    raise PermissionError('Blocked host-escape call in inline Blender execute_code: '+fn.attr)
+
+@contextlib.contextmanager
+def project_write_guard(project_root,extra_roots=()):
+    allowed=[project_root.resolve(),*(pathlib.Path(r).resolve() for r in extra_roots if r)]
+    orig_open=builtins.open
+    orig_io_open=io.open
+    orig_mkdir=os.mkdir
+    orig_makedirs=os.makedirs
+    orig_replace=os.replace
+    orig_rename=os.rename
+    orig_remove=os.remove
+    orig_unlink=os.unlink
+    def _is_allowed(target):
+        p=pathlib.Path(os.fspath(target))
+        if not p.is_absolute():
+            p=(pathlib.Path(os.getcwd())/p)
+        resolved=p.resolve()
+        return any(resolved==base or resolved.is_relative_to(base) for base in allowed)
+    def _guarded_open(file,mode='r',*a,**kw):
+        if any(flag in str(mode) for flag in ('w','a','x','+')):
+            if isinstance(file,(str,bytes,os.PathLike)) and not _is_allowed(file):
+                raise PermissionError('Writing files outside the approved project directory is blocked.')
+        return orig_open(file,mode,*a,**kw)
+    def _guarded_mkdir(path,*a,**kw):
+        if not _is_allowed(path):raise PermissionError('Creating directories outside the approved project directory is blocked.')
+        return orig_mkdir(path,*a,**kw)
+    def _guarded_makedirs(name,*a,**kw):
+        if not _is_allowed(name):raise PermissionError('Creating directories outside the approved project directory is blocked.')
+        return orig_makedirs(name,*a,**kw)
+    def _guarded_replace(src,dst,*a,**kw):
+        if not _is_allowed(dst):raise PermissionError('Writing files outside the approved project directory is blocked.')
+        return orig_replace(src,dst,*a,**kw)
+    def _guarded_rename(src,dst,*a,**kw):
+        if not _is_allowed(dst):raise PermissionError('Writing files outside the approved project directory is blocked.')
+        return orig_rename(src,dst,*a,**kw)
+    def _guarded_remove(path,*a,**kw):
+        if not _is_allowed(path):raise PermissionError('Deleting files outside the approved project directory is blocked.')
+        return orig_remove(path,*a,**kw)
+    def _guarded_unlink(path,*a,**kw):
+        if not _is_allowed(path):raise PermissionError('Deleting files outside the approved project directory is blocked.')
+        return orig_unlink(path,*a,**kw)
+    builtins.open=_guarded_open
+    io.open=_guarded_open
+    os.mkdir=_guarded_mkdir
+    os.makedirs=_guarded_makedirs
+    os.replace=_guarded_replace
+    os.rename=_guarded_rename
+    os.remove=_guarded_remove
+    os.unlink=_guarded_unlink
+    try:
+        yield
+    finally:
+        builtins.open=orig_open
+        io.open=orig_io_open
+        os.mkdir=orig_mkdir
+        os.makedirs=orig_makedirs
+        os.replace=orig_replace
+        os.rename=orig_rename
+        os.remove=orig_remove
+        os.unlink=orig_unlink
 # Blender --python does not consistently add the worker directory to sys.path.
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 from native_blender_output import Capture, result as safe_result, diagnostic
@@ -61,7 +151,9 @@ def execute(command,args,job_id):
             os.chdir(root);sys.argv=[namespace['__file__'],*args.get('user_args',[])]
             capture=Capture()
             try:
-                with contextlib.redirect_stdout(capture),contextlib.redirect_stderr(capture):exec(compile(code,namespace['__file__'],'exec'),namespace,namespace)
+                if command=='execute_code':
+                    check_inline_code(code)
+                with project_write_guard(root,(out,)),contextlib.redirect_stdout(capture),contextlib.redirect_stderr(capture):exec(compile(code,namespace['__file__'],'exec'),namespace,namespace)
             except Exception as error:
                 return {'executed':False,'diagnostic':diagnostic(error,root),'messages':capture.text,'messages_truncated':capture.truncated}
             artifacts=[]

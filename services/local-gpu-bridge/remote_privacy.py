@@ -37,6 +37,11 @@ PRIVATE = {
     'deviceinfo', 'platforminfo', 'bios', 'motherboard', 'osversion', 'operatingsystem',
     'cpu', 'cpuinfo', 'cpumodel', 'cpuname', 'processor', 'processorname', 'processortype',
     'processorcount', 'systemmemorysize', 'totalram', 'physicalmemory', 'serialnumber',
+    'ram', 'ramgb', 'ramtotal', 'ramtotalgb', 'ramavail', 'ramavailgb', 'ramavailable',
+    'ramavailablegb', 'ramfree', 'ramfreegb', 'ramused', 'ramusedgb', 'memorytotal',
+    'memoryavail', 'memoryavailable', 'memoryfree', 'memorygb', 'totalmemory', 'availmemory',
+    'availablememory', 'freememory', 'memtotal', 'memavail', 'memfree', 'cpucount', 'cpucores',
+    'logicalcpus', 'physicalcpus', 'blenderversion', 'pythonversion',
     'mac', 'macaddresses', 'hwaddr', 'network', 'networkadapter', 'networkinterface',
     'interfaces', 'ssid', 'bssid', 'gateway', 'defaultgateway', 'subnetmask',
     'nameserver', 'nameservers', 'resolver', 'resolvers', 'fqdn', 'domainname',
@@ -74,7 +79,10 @@ IPV6 = re.compile(r'(?i)(?<![\w:])(?:[0-9a-f]{0,4}:){2,8}[0-9a-f:.]*(?:%[\w.-]+)
 HARDWARE_LABEL = re.compile(
     r'(?im)^(\s*(?:graphics[ _-]*device[ _-]*(?:name|vendor(?:[ _-]*id)?|id|version|type)|'
     r'graphics[ _-]*(?:memory[ _-]*size|driver(?:[ _-]*version)?)|'
-    r'gpu[ _-]*(?:name|model|vendor|memory|driver)|video[ _-]*(?:card|adapter|controller))'
+    r'gpu[ _-]*(?:name|model|vendor|memory|driver)|video[ _-]*(?:card|adapter|controller)|'
+    r'(?:ram|mem|memory)[ _-]*(?:total|avail(?:able)?|free|used|size)(?:[ _-]*gb|[ _-]*mb)?|'
+    r'(?:total|avail(?:able)?|free|physical)[ _-]*(?:ram|memory)(?:[ _-]*gb|[ _-]*mb)?|'
+    r'cpu[ _-]*(?:count|cores))'
     r'\s*[:=]\s*)[^\r\n]*')
 HARDWARE_MODEL = re.compile(
     r'(?i)\b(?:(?:NVIDIA\s+)?(?:GeForce\s+)?(?:RTX|GTX|Tesla|Quadro)\s+[A-Z0-9][A-Z0-9 .+()/-]*|'

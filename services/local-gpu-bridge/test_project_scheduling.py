@@ -270,3 +270,36 @@ class SchedulingTests(unittest.TestCase):
         for i,p in enumerate(self.projects):
             self.assertFalse(replies[i]['isError'])
             self.assertEqual(json.loads(replies[i]['content'][0]['text']),p)
+
+    def test_project_queue_runs_in_strict_fifo_order(self):
+        project = self.projects[0]
+        _, root = self.native.project(project)
+        order = []
+        started = threading.Event()
+        release = threading.Event()
+
+        def holder():
+            with self.native.operation(project, 'test', queue=True):
+                started.set()
+                release.wait(5)
+
+        t0 = threading.Thread(target=holder, daemon=True)
+        t0.start()
+        self.assertTrue(started.wait(2))
+
+        threads = []
+        for idx in range(1, 7):
+            ticket = self.native.capacity.reserve(root, ('test', root, project))
+            def worker(i=idx, tk=ticket):
+                with self.native.operation(project, 'test', queue=True, ticket=tk):
+                    order.append(i)
+            th = threading.Thread(target=worker, daemon=True)
+            th.start()
+            threads.append(th)
+
+        time.sleep(0.05)
+        release.set()
+        t0.join(3)
+        for th in threads:
+            th.join(5)
+        self.assertEqual(order, [1, 2, 3, 4, 5, 6])

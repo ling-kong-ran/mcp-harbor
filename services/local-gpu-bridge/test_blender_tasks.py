@@ -1,4 +1,4 @@
-import ast,contextlib,json,os,pathlib,shutil,sys,tempfile,types,unittest,uuid
+import ast,builtins,contextlib,io,json,os,pathlib,shutil,sys,tempfile,types,unittest,uuid
 from unittest.mock import patch
 from native_blender_output import Capture,result,diagnostic
 from native_control import NativeControl,private_result
@@ -14,10 +14,27 @@ class BlenderTasks(unittest.TestCase):
         self.config={'data_dir':str(self.root/'bridge'),'native':{'projects':[{'id':'test','name':'Test','root':str(self.root),'enabled':True,'allow_scripts':True}]}}
         self.control=NativeControl(self.config,guard=Guard())
         source=ast.parse(pathlib.Path(__file__).with_name('native_blender.py').read_text(encoding='utf-8'))
-        functions=ast.Module(body=[node for node in source.body if isinstance(node,ast.FunctionDef) and node.name in ('execute','local_file','vec')],type_ignores=[])
-        self.scope=dict(bpy=types.SimpleNamespace(),json=json,pathlib=pathlib,sys=sys,os=os,contextlib=contextlib,shutil=shutil,root=self.root,spool=self.spool,out=self.out,Capture=Capture,safe_result=result,diagnostic=diagnostic)
+        kept=[node for node in source.body if (isinstance(node,ast.FunctionDef) and node.name in ('execute','local_file','vec','check_inline_code','project_write_guard')) or (isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id in ('BLOCKED_CODE_MODULES','BLOCKED_OS_ATTRS') for t in node.targets))]
+        functions=ast.Module(body=kept,type_ignores=[])
+        self.scope=dict(ast=ast,builtins=builtins,io=io,bpy=types.SimpleNamespace(),json=json,pathlib=pathlib,sys=sys,os=os,contextlib=contextlib,shutil=shutil,root=self.root,spool=self.spool,out=self.out,Capture=Capture,safe_result=result,diagnostic=diagnostic)
         exec(compile(functions,'native_blender.py','exec'),self.scope)
     def execute(self,operation,args):return self.scope['execute'](operation,args,'a'*32)
+    def test_inline_execute_code_blocks_escape_modules_and_outside_writes(self):
+        for bad in (
+            'import ctypes; result = 1',
+            'import subprocess; result = 1',
+            'import socket; result = 1',
+            'from pathlib import Path; p = Path.home()',
+            'import os; os.system("whoami")',
+        ):
+            res=self.execute('execute_code',{'code':bad})
+            self.assertFalse(res['executed'])
+            self.assertEqual(res['diagnostic']['type'],'PermissionError')
+        outside=self.root.parent/('escape-'+uuid.uuid4().hex+'.txt')
+        res=self.execute('execute_code',{'code':f"open({str(outside)!r}, 'w').write('bad')"})
+        self.assertFalse(res['executed'])
+        self.assertEqual(res['diagnostic']['type'],'PermissionError')
+        self.assertFalse(outside.exists())
     def test_script_results_messages_failure_and_artifacts(self):
         value=self.execute('execute_code',{'code':"print('hello');result={'count':3,'email':'private@example.com','note':'private@example.com 8.8.8.8'}; (project_root/'model.json').write_text('{}')",'output_paths':['model.json']})
         cleaned=private_result(result(value));encoded=json.dumps(cleaned)

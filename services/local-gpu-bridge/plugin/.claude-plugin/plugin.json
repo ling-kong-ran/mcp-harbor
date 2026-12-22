@@ -1,5 +1,5 @@
 {
   "name": "local-gpu",
-  "version": "1.12.0",
-  "description": "Local ComfyUI, Godot, Blender, VRoid Studio, Tripo Studio and Unity tools over an authenticated Tailscale bridge."
+  "version": "1.14.0",
+  "description": "Local ComfyUI, Godot, Blender, VRoid Studio, Tripo Studio, Unity and Unreal Engine 5.8 tools over an authenticated Tailscale bridge."
 }

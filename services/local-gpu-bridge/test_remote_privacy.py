@@ -112,5 +112,23 @@ class RemotePrivacyTests(unittest.TestCase):
         self.assertNotIn('China', value['error'])
         self.assertNotIn('region cn', value['error'])
 
+    def test_ram_and_cpu_count_hardware_metrics_are_redacted(self):
+        leaked = {
+            'ram_total_gb': 31.2,
+            'ram_avail_gb': 5.0,
+            'cpu_count': 16,
+            'blender_version': '5.2.2 LTS',
+            'note': 'ram_total_gb: 31.2\nram_avail_gb = 5.0\npassed: 12',
+            'ok': True,
+        }
+        cleaned = remote_json(leaked)
+        encoded = json.dumps(cleaned)
+        for key in ('ram_total_gb', 'ram_avail_gb', 'cpu_count', 'blender_version'):
+            self.assertNotIn(key, cleaned)
+        for forbidden in ('31.2', '5.0', '5.2.2'):
+            self.assertNotIn(forbidden, encoded)
+        self.assertTrue(cleaned['ok'])
+        self.assertIn('passed: 12', cleaned['note'])
+
 
 if __name__ == '__main__': unittest.main()

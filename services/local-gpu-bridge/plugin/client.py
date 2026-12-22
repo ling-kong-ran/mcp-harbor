@@ -61,7 +61,7 @@ def schema(properties=None, required=None):
     return {'type': 'object', 'properties': properties or {}, 'required': required or [], 'additionalProperties': False}
 
 def tool(name, description, properties=None, required=None, readonly=True):
-    if 'project_id' in (required or []) and name not in ('project_git','run_project_script','project_git_branches','project_git_switch'):
+    if 'project_id' in (required or []) and name not in ('project_git','run_project_script','project_git_branches','project_git_switch','project_run_tests'):
         STANDALONE_TOOLS.add(name)
         required = [field for field in required or [] if field != 'project_id']
     return {'name': name, 'description': description, 'inputSchema': schema(properties, required),
@@ -92,6 +92,7 @@ NATIVE_COMMON = [
     tool('download_project_file','Download an approved project file (GLB, blend, VRM, PNG, etc.) to the VPS.',{'project_id':STR,'path':STR,'destination_dir':STR},['project_id','path']),
     tool('extract_project_archive','Extract a project zip/tar archive into a new project-relative directory asynchronously (<=100000 entries, 32 GiB; no links/executables). Poll via wait_native_job; reuse request_id on uncertain submissions.',{'project_id':STR,'archive_path':STR,'destination':STR,'strip_components':{'type':'integer','minimum':0,'maximum':8},'expected_sha256':{'type':'string','pattern':'^[a-fA-F0-9]{64}$'},'request_id':{'type':'string','pattern':'^[a-f0-9]{32}$'}},['project_id','archive_path','destination'],False),
     tool('project_git','Sync approved local render mirror via Git: status, fetch or pull (pull resets tracked local edits without backup; commit/push on VPS first).',{'project_id':STR,'operation':{'type':'string','enum':['status','fetch','pull']},'request_id':STR},['project_id'],False),
+    tool('project_run_tests','Run offline pytest in a strict firewall-isolated single-process Python environment for an approved project (requires allow_tests and network isolation; returns job_id, poll via wait_native_job).',{'project_id':STR,'paths':{'type':'array','items':STR},'subdir':STR,'keyword':STR,'markers':STR,'maxfail':{'type':'integer','minimum':1,'maximum':100},'timeout_seconds':{'type':'integer','minimum':10,'maximum':1800},'verbose':{'type':'boolean'},'request_id':STR},['project_id'],False),
     tool('native_job_status','One-shot status check and artifact list for a native job. Use wait_native_job to wait.',{'job_id':STR},['job_id']),
     tool('wait_native_job','Wait up to 25s (default 15s) for an existing native job. If waiting=true, call again with the same job_id; never use Bash sleep timers or resubmit.',{'job_id':STR,'max_wait_seconds':{'type':'integer','minimum':1,'maximum':25}},['job_id']),
     tool('fetch_native_artifact','Download a native job artifact (including partial_success outputs) to an exclusive VPS file with SHA-256.',{'job_id':STR,'index':{'type':'integer'},'destination_dir':STR},['job_id','index'],False)
@@ -151,6 +152,16 @@ UNITY_TOOLS = [
     tool('unity_call','Invoke a tool discovered via unity_tools. Download captured view PNGs via download_project_file; never auto-retry edits.',{'project_id':STR,'name':STR,'arguments':{'type':'object'}},['project_id','name'],False),
 ]
 
+UNREAL_TOOLS = [
+    tool('unreal_start','Start managed Unreal Engine 5.8 Editor with official ModelContextProtocol server enabled on a dedicated loopback port (pulls Git first if configured). Poll unreal_state then unreal_tools.',
+         {'project_id':STR,'uproject':STR,'render_offscreen':{'type':'boolean'}},['project_id'],False),
+    tool('unreal_state','Check whether the managed Unreal Editor is running and its official MCP server is ready without blocking.',{'project_id':STR},['project_id']),
+    tool('unreal_stop','Stop only the managed Unreal Editor for this project. Save unsaved assets first.',{'project_id':STR},['project_id'],False),
+    tool('unreal_tools','List official Unreal MCP tools. Use query to search names and descriptions, name for one exact input schema, or full=true for the complete catalog.',
+         {'project_id':STR,'query':STR,'name':STR,'full':{'type':'boolean'}},['project_id']),
+    tool('unreal_call','Invoke an official Unreal MCP tool discovered via unreal_tools.',{'project_id':STR,'name':STR,'arguments':{'type':'object'}},['project_id','name'],False),
+]
+
 def vroid_state_result(result, operation):
     if operation not in ('state','status') or result.get('isError'):return result
     for item in result.get('content',[]):
@@ -206,6 +217,7 @@ NAMESPACES = {
     'blender': ('blender-local', BLENDER_TOOLS, 'Managed Blender operations and task control. Use local-gpu for local_projects, session_workspace, project_git, file transfers and wait_native_job.'),
     'vroid': ('vroid-local', VROID_TOOLS, 'Managed VRoid Studio character editing and VRM export. Call vroid_tools for allowed operations; use local-gpu for project files, Git and session_workspace.'),
     'unity': ('unity-local', UNITY_TOOLS, 'Managed Unity Editor lifecycle and Pipeline tools. Call unity_tools then unity_call; use local-gpu for project files, Git and session_workspace.'),
+    'unreal': ('unreal-local', UNREAL_TOOLS, 'Managed Unreal Engine 5.8 Editor lifecycle and official ModelContextProtocol tools. Call unreal_start, poll unreal_state, then unreal_tools and unreal_call; use local-gpu for project files, Git and session_workspace.'),
     'tripo': ('tripo-local', TRIPO_TOOLS, 'Tripo Studio 3D workflows via the GPU computer. Call tripo_tools then tripo_call; use tripo_upload and tripo_download for file handles.'),
 }
 
@@ -340,6 +352,9 @@ class Client:
     def unity_catalog(self, args):
         return self.catalog(args, lambda: self.request('/v1/unity/tools', {'project_id': args['project_id']}))
 
+    def unreal_catalog(self, args):
+        return self.catalog(args, lambda: self.request('/v1/unreal/tools', {'project_id': args['project_id']}))
+
     def call(self, name, args):
         if name=='session_workspace' and args.get('new') is True:
             return self.request('/v1/native/workspace',{'session_id':uuid.uuid4().hex})
@@ -358,6 +373,9 @@ class Client:
         if name=='unity_tools':return self.unity_catalog(args)
         if name in ('unity_start','unity_stop','unity_call'):
             return self.request('/v1/unity/'+name[6:],args)
+        if name=='unreal_tools':return self.unreal_catalog(args)
+        if name in ('unreal_start','unreal_state','unreal_stop','unreal_call'):
+            return self.request('/v1/unreal/'+name[7:],args,timeout=210 if name=='unreal_call' else 90)
         if name=='tripo_tools':return self.catalog(args, self.tripo_catalog)
         if name=='tripo_call':
             target = args['name']
@@ -392,6 +410,12 @@ class Client:
             if not re.fullmatch('[a-f0-9]{32}',args['job_id']):raise ValueError('Invalid job id.')
             return self.request('/v1/native/jobs/'+args['job_id'])
         if name=='wait_native_job':return self.wait_native_job(args)
+        if name=='project_run_tests':
+            body={'project_id':args['project_id'],'engine':'test','operation':'pytest',
+                  'arguments':{k:v for k,v in args.items() if k in ('paths','subdir','keyword','markers','maxfail','timeout_seconds','verbose')},
+                  'request_id':args.get('request_id') or uuid.uuid4().hex}
+            try:return self.request('/v1/native/jobs',body)
+            except ValueError as e:raise ValueError(str(e)+' request_id='+body['request_id']) from None
         if name in ('capture_scene','run_project_script','blender_operation'):
             body={'project_id':args['project_id'],'engine':'blender' if name=='blender_operation' else 'godot','operation':('capture' if name=='capture_scene' else 'script') if name!='blender_operation' else args['operation'],
                   'arguments':{k:v for k,v in args.items() if k in ('scene','width','height','wait_seconds','renderer','user_args')} if name=='capture_scene' else {k:v for k,v in args.items() if k in ('script','user_args','timeout_seconds','output_paths','project_subdir','headless')} if name=='run_project_script' else args.get('arguments',{}),'request_id':args.get('request_id') or uuid.uuid4().hex}

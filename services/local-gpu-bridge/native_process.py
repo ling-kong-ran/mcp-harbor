@@ -1,6 +1,8 @@
 """Fixed native executables, no shell, one-process Windows jobs and egress guard."""
 import ctypes,ctypes.wintypes as w,ipaddress,json,os,pathlib,subprocess,threading
 BLOCKED_ADDRESSES={'0.0.0.0/2','64.0.0.0/3','96.0.0.0/6','100.0.0.0/10','100.128.0.0/9','101.0.0.0/8','102.0.0.0/7','104.0.0.0/5','112.0.0.0/5','120.0.0.0/6','124.0.0.0/7','126.0.0.0/8','128.0.0.0/1','::/1','8000::/1'}
+# Strict offline block for test runners: blocks 100% of external IPv4 (including Tailscale) and 100% of IPv6; allows only 127.0.0.0/8.
+STRICT_BLOCKED_ADDRESSES={'0.0.0.0/2','64.0.0.0/3','96.0.0.0/4','112.0.0.0/5','120.0.0.0/6','124.0.0.0/7','126.0.0.0/8','128.0.0.0/1','::/1','8000::/1'}
 
 class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
     _fields_=[('PerProcessUserTimeLimit',ctypes.c_int64),('PerJobUserTimeLimit',ctypes.c_int64),('LimitFlags',w.DWORD),('MinimumWorkingSetSize',ctypes.c_size_t),('MaximumWorkingSetSize',ctypes.c_size_t),('ActiveProcessLimit',w.DWORD),('Affinity',ctypes.c_size_t),('PriorityClass',w.DWORD),('SchedulingClass',w.DWORD)]
@@ -13,8 +15,23 @@ class EgressGuard:
     def __init__(self,config):self.config=config;self.lock=threading.Lock()
     def ready(self,engine):
         if os.name!='nt':return False
-        value=self.config.get('server_executables',{}).get(engine[7:]) if engine.startswith('server-') else self.config.get(engine.replace('-','_')+'_executable')
-        if engine.startswith('media-'):value=self.config.get('media_tools',{}).get(engine[6:]+'_executable')
+        strict=False
+        if engine.startswith('test-'):
+            strict=True
+            proj_id=engine[5:]
+            proj=next((p for p in self.config.get('projects',[]) if p.get('id')==proj_id),None)
+            raw=(proj or {}).get('test_python') or self.config.get('default_test_python') or ''
+            if not raw:return False
+            try:
+                from native_test import resolve_test_python
+                value=str(resolve_test_python(raw)['isolated_exe'])
+            except ValueError:return False
+        elif engine.startswith('server-'):
+            value=self.config.get('server_executables',{}).get(engine[7:])
+        elif engine.startswith('media-'):
+            value=self.config.get('media_tools',{}).get(engine[6:]+'_executable')
+        else:
+            value=self.config.get(engine.replace('-','_')+'_executable')
         if not value:return False
         exe=pathlib.Path(value)
         if not engine.startswith('server-') and not exe.is_file():return False
@@ -26,10 +43,9 @@ class EgressGuard:
             p=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',script],capture_output=True,text=True,timeout=15,creationflags=0x08000000)
             if p.returncode:return False
             value=json.loads(p.stdout)
-            # Allow only IPv4 loopback and Tailscale; IPv6 entirely denied.
-            expected=BLOCKED_ADDRESSES
+            expected=STRICT_BLOCKED_ADDRESSES if strict else BLOCKED_ADDRESSES
             remote={str(ipaddress.ip_network(s.strip(),strict=False)) for s in value['remote']}
-            return pathlib.Path(value['program']).resolve()==exe.resolve() and remote==expected
+            return os.path.normcase(os.path.normpath(value['program']))==os.path.normcase(str(exe.resolve())) and remote==expected
         except (OSError,ValueError,subprocess.TimeoutExpired):return False
     def require(self,engine):
         if not self.ready(engine):raise ValueError('Native network isolation is not ready. Complete the local firewall setup from the management page first.')
@@ -52,7 +68,7 @@ class ManagedProcess:
             raise ValueError('Could not create the isolated native process job.')
         self.kernel=kernel;self.job=job;self.output=open(log,'ab',buffering=0)
         startup=subprocess.STARTUPINFO();startup.dwFlags|=subprocess.STARTF_USESHOWWINDOW;startup.wShowWindow=4 if show_window else 0
-        clean={k:v for k,v in os.environ.items() if not any(t in k.upper() for t in ('TOKEN','SECRET','API_KEY','CREDENTIAL','PASSWORD','ORCA_','CLAUDE_'))}
+        clean={k:v for k,v in os.environ.items() if not any(t in k.upper() for t in ('TOKEN','SECRET','API_KEY','CREDENTIAL','PASSWORD','ORCA_','CLAUDE_','PROXY'))}
         clean.update(env or {});clean['PYTHONNOUSERSITE']='1';clean.pop('PYTHONPATH',None)
         try:
             # Start suspended so no project code can spawn before containment.

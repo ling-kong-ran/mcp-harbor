@@ -32,6 +32,7 @@ class RenderCapacity:
         self.exclusive_jobs = {}
         self.active = set()
         self.warming = {}
+        self.waiters = {}
         self.sample_at = 0
         self.sample = None
 
@@ -99,32 +100,82 @@ class RenderCapacity:
             del self.exclusive_jobs[key]
         return True
 
+    def notify(self):
+        with self.condition:
+            self.condition.notify_all()
+
+    def reserve(self, root, key=None):
+        ticket = object()
+        with self.condition:
+            self.waiters.setdefault(root, []).append({'ticket': ticket, 'key': key})
+        return ticket
+
+    def release_ticket(self, root, ticket):
+        if ticket is None:
+            return
+        with self.condition:
+            entries = self.waiters.get(root)
+            if entries:
+                entries[:] = [entry for entry in entries if entry['ticket'] is not ticket]
+                if not entries:
+                    del self.waiters[root]
+            self.condition.notify_all()
+
     @contextmanager
-    def operation(self, root, key=None, *, queue=False, cancelled=lambda:False, busy_timeout=None):
+    def operation(self, root, key=None, *, queue=False, cancelled=lambda:False, busy_timeout=None, ticket=None):
         deadline = None if busy_timeout is None else time.monotonic() + busy_timeout
         with self.condition:
-            while True:
-                if cancelled():
-                    raise ValueError('Operation cancelled.')
-                used, limit = self.counts() if key is not None else ((), 0)
-                available = key is None or key in used or len(used) < limit
-                if self.project_available(root) and available:
-                    break
-                if not available and not queue:
-                    if self.maximum is not None and len(used) >= self.maximum:
-                        raise ValueError('Render capacity is busy. The configured concurrency limit has been reached.')
-                    if self.sample is None:
-                        raise ValueError('Render capacity is busy. Available host memory could not be measured.')
-                    raise ValueError('Render capacity is busy. Insufficient available memory for another instance after startup reservations.')
-                if deadline is not None and time.monotonic() >= deadline:
-                    raise ValueError('A project operation is still in flight. Retry after it finishes.')
-                self.condition.wait(1)
-            self.busy.add(root)
-            if key is not None:
-                if key not in used:
-                    # New processes may not have allocated their working set at the latest sample.
-                    self.warming[key] = time.monotonic() + 15
-                self.active.add(key)
+            entries = self.waiters.setdefault(root, [])
+            if ticket is None or not any(entry['ticket'] is ticket for entry in entries):
+                ticket = object()
+                entries.append({'ticket': ticket, 'key': key})
+            try:
+                while True:
+                    if cancelled():
+                        raise ValueError('Operation cancelled.')
+                    used, limit = self.counts() if key is not None else ((), 0)
+                    available = key is None or key in used or len(used) < limit
+                    ahead = False
+                    cur_entries = self.waiters.get(root, ())
+                    if len(cur_entries) > 1:
+                        slot_counts = None
+                        for entry in cur_entries:
+                            if entry['ticket'] is ticket:
+                                break
+                            ekey = entry['key']
+                            if ekey is None:
+                                ahead = True
+                                break
+                            if slot_counts is None:
+                                slot_counts = (used, limit) if key is not None else self.counts()
+                            eused, elimit = slot_counts
+                            if ekey in eused or len(eused) < elimit:
+                                ahead = True
+                                break
+                    if self.project_available(root) and available and not ahead:
+                        break
+                    if not available and not queue:
+                        if self.maximum is not None and len(used) >= self.maximum:
+                            raise ValueError('Render capacity is busy. The configured concurrency limit has been reached.')
+                        if self.sample is None:
+                            raise ValueError('Render capacity is busy. Available host memory could not be measured.')
+                        raise ValueError('Render capacity is busy. Insufficient available memory for another instance after startup reservations.')
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise ValueError('A project operation is still in flight. Retry after it finishes.')
+                    self.condition.wait(1)
+                self.busy.add(root)
+                if key is not None:
+                    if key not in used:
+                        # New processes may not have allocated their working set at the latest sample.
+                        self.warming[key] = time.monotonic() + 15
+                    self.active.add(key)
+            finally:
+                cur_entries = self.waiters.get(root)
+                if cur_entries:
+                    cur_entries[:] = [entry for entry in cur_entries if entry['ticket'] is not ticket]
+                    if not cur_entries:
+                        del self.waiters[root]
+                self.condition.notify_all()
         try:
             yield
         finally:

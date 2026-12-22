@@ -41,11 +41,13 @@ class ReuseTests(unittest.TestCase):
 
     def test_failed_request_creates_one_retry_under_concurrent_submissions(self):
         control=NativeControl(self.config);old=self.seed(control,'b'*32,'failed');started=threading.Event();release=threading.Event();finished=threading.Event();calls=[]
-        def execute(job):
+        def execute(job,ticket=None,reserved_root=None):
             calls.append(job['id'])
             with control.lock:job['status']='running';control.save_job(job)
             started.set();release.wait(5)
             with control.lock:job['status']='succeeded';control.save_job(job)
+            if ticket is not None and reserved_root is not None:
+                control.capacity.release_ticket(reserved_root,ticket)
             finished.set()
         with patch.object(control,'run',side_effect=execute):
             try:

@@ -57,7 +57,13 @@ def script_request(control,project,root,operation,args,allow_missing=False):
     if not project.get('allow_scripts',False):raise ValueError('Project script access is disabled on the local management page.')
     allowed={'script','user_args','timeout_seconds','output_paths','project_subdir','headless'}
     if set(args)-allowed:raise ValueError('Unexpected project script fields.')
-    file=inside(root,args.get('script','tools/shots.gd'))
+    subdir=inside(root,args['project_subdir']) if args.get('project_subdir') else None
+    script_arg=args.get('script','tools/shots.gd')
+    file=inside(root,script_arg)
+    if subdir is not None and not file.is_file():
+        candidate=inside(subdir,script_arg)
+        if candidate.is_file() or (allow_missing and not file.is_dir()):
+            file=candidate
     if file.suffix!='.gd' or (not file.is_file() and not allow_missing) or file.is_dir():raise ValueError('Select an existing project .gd script.')
     arguments(args.get('user_args',[]))
     timeout=args.get('timeout_seconds',1800)
@@ -65,7 +71,6 @@ def script_request(control,project,root,operation,args,allow_missing=False):
     if not isinstance(args.get('output_paths',[]),list):raise ValueError('output_paths must be a list.')
     for path in args.get('output_paths',[]):inside(root,path)
     if 'headless' in args and type(args['headless'])is not bool:raise ValueError('headless must be boolean.')
-    if args.get('project_subdir'):inside(root,args['project_subdir'])
     return file
 
 SHIM='''
