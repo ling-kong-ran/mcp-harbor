@@ -303,3 +303,16 @@ class SchedulingTests(unittest.TestCase):
         for th in threads:
             th.join(5)
         self.assertEqual(order, [1, 2, 3, 4, 5, 6])
+
+    def test_single_idle_slot_admitted_at_2gib_free_ram_and_6gib_commit_only_when_idle(self):
+        from render_capacity import _slots_from_memory
+        gib = 1024 ** 3
+        # 3.2 GiB free physical + 12 GiB free commit: 1 slot when idle, 0 extra slots once 1 editor is active.
+        self.assertEqual(_slots_from_memory(int(3.2 * gib), 12 * gib, in_use=0), 1)
+        self.assertEqual(_slots_from_memory(int(3.2 * gib), 12 * gib, in_use=1), 0)
+        # Below 2 GiB physical or below 6 GiB commit: still 0 even when idle.
+        self.assertEqual(_slots_from_memory(int(1.9 * gib), 12 * gib, in_use=0), 0)
+        self.assertEqual(_slots_from_memory(int(3.2 * gib), int(5.9 * gib), in_use=0), 0)
+        # Plenty of memory: normal multi-slot calculation unchanged.
+        self.assertEqual(_slots_from_memory(8 * gib, 18 * gib, in_use=0), 3)
+        self.assertEqual(_slots_from_memory(8 * gib, 18 * gib, in_use=1), 3)

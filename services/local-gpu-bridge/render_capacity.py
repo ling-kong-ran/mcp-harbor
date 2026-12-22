@@ -6,7 +6,15 @@ import threading
 import time
 
 
-def resource_slots():
+def _slots_from_memory(free_bytes, commit_free_bytes, in_use=0):
+    gib = 1024 ** 3
+    slots = min((free_bytes - 2*gib) // (2*gib), (commit_free_bytes - 2*gib) // (4*gib))
+    if slots <= 0 and in_use == 0 and free_bytes >= 2*gib and commit_free_bytes >= 6*gib:
+        return 1
+    return max(0, slots)
+
+
+def resource_slots(in_use=0):
     """Estimate additional editors from currently available memory (GiB)."""
     if os.name != 'nt':
         return None
@@ -17,9 +25,7 @@ def resource_slots():
     memory.size = ctypes.sizeof(memory)
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory)):
         return None
-    gib = 1024 ** 3
-    slots = min((memory.free - 2*gib) // (2*gib), (memory.commit_free - 2*gib) // (4*gib))
-    return max(0, slots)
+    return _slots_from_memory(memory.free, memory.commit_free, in_use=in_use)
 
 
 class RenderCapacity:
@@ -35,6 +41,7 @@ class RenderCapacity:
         self.waiters = {}
         self.sample_at = 0
         self.sample = None
+        self.sample_idle = None
 
     @staticmethod
     def validate(value):
@@ -61,9 +68,11 @@ class RenderCapacity:
         self.exclusive_jobs = {key:job for key,job in self.exclusive_jobs.items() if job.poll() is None}
         used = self.active | self.residents.keys()
         now = time.monotonic()
-        if now >= self.sample_at:
-            self.sample = self.probe()
+        is_idle = len(used) == 0
+        if now >= self.sample_at or (self.probe is resource_slots and self.sample_idle != is_idle):
+            self.sample = self.probe(in_use=len(used)) if self.probe is resource_slots else self.probe()
             self.sample_at = now + 2
+            self.sample_idle = is_idle
         self.warming = {key: until for key, until in self.warming.items() if key in used and until > now}
         if self.sample is None:
             limit = 1
