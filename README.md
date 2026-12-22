@@ -109,7 +109,7 @@ Toolkit 统一管理模块入口、连接配置、启用状态与启动。账号
 
 ### 环境与当前版本
 
-- **当前版本**：MCP Harbor **1.0.1**、Orca Toolkit **1.4.3**、Local GPU Bridge / MCP **1.14.0**。旧独立插件已合并为 Toolkit 内部模块。
+- **当前版本**：MCP Harbor **1.1.0**、Orca Toolkit **1.4.3**、Local GPU Bridge / MCP **1.14.0**。旧独立插件已合并为 Toolkit 内部模块。
 - **平台要求**：MCP Harbor 桌面端与 Web 版支持 Windows / macOS / Linux（Python **3.10+**）；完整 Local GPU Bridge / Orca Toolkit 后台模块面向 Windows 10/11 + Linux VPS（推荐 Ubuntu 22.04 / 24.04 或 Debian 12）。
 - **依赖**：Windows Python **3.10+**（含 `pythonw.exe`，Zstandard 归档解压建议 Python 3.14+）、Node.js **18+**、Git；Linux Python **3.10+**、OpenSSL 3，GPU MCP 另需已登录的 Claude Code。
 - **网络**：本机与 VPS 登录同一获授权的 Tailscale 网络。服务绑定私网/回环，不开公网端口。

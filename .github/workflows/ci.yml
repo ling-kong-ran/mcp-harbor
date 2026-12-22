@@ -1,6 +1,9 @@
-name: CI
+name: Release & CI
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -21,6 +24,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Verify tag matches updates.VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          python -c "import os, sys; sys.path.insert(0, 'services/mcp-gateway'); import updates; tag = os.environ['GITHUB_REF_NAME'].lstrip('v'); assert tag == updates.VERSION, f'Tag {tag} != updates.VERSION {updates.VERSION}'"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
@@ -54,3 +61,29 @@ jobs:
           path: dist/mcp-harbor-web.zip
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    needs: desktop
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Create or update Draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -la release-assets
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --draft \
+              --title "MCP Harbor $TAG" \
+              --generate-notes
+          fi

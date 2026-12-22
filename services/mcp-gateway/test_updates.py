@@ -34,7 +34,12 @@ class Updates(unittest.TestCase):
         return json.dumps(dict(body=base64.b64encode(raw).decode(),
                                signature=base64.b64encode(self.key.sign(raw)).decode())).encode()
 
-    def manifest(self, archive, release='1.1.0'):
+    def next_version(self):
+        major, minor, _ = updates.version(updates.VERSION)
+        return f'{major}.{minor + 1}.0'
+
+    def manifest(self, archive, release=None):
+        release = self.next_version() if release is None else release
         return self.sign(dict(version=release, assets={'web.zip':hashlib.sha256(archive).hexdigest()}))
 
     def test_deny_wrong_key_modified_file_and_downgrade(self):
@@ -58,8 +63,9 @@ class Updates(unittest.TestCase):
         with zipfile.ZipFile(buf, 'w') as out:
             out.writestr('mcp-harbor/app.py', 'raise SystemExit(9)')
         bad = buf.getvalue()
+        expected = self.next_version()
         with zipfile.ZipFile(buf := io.BytesIO(), 'w') as out:
-            out.writestr('mcp-harbor/app.py', 'import os; assert os.environ["HARBOR_EXPECTED_VERSION"] == "1.1.0"')
+            out.writestr('mcp-harbor/app.py', f'import os; assert os.environ["HARBOR_EXPECTED_VERSION"] == {expected!r}')
         good = buf.getvalue()
         with patch.object(updates, 'KEY', self.public):
             with patch.object(updates, 'fetch', side_effect=[self.manifest(bad), bad]), self.assertRaises(Exception):
@@ -69,7 +75,7 @@ class Updates(unittest.TestCase):
                 self.worker.check()
             self.assertTrue(Path(self.worker.pending()[-1]).is_file())
             self.assertEqual(self.worker.ready, self.worker.pending())
-            with patch.object(updates, 'VERSION', '1.1.0'):
+            with patch.object(updates, 'VERSION', expected):
                 self.assertIsNone(self.worker.pending())
 
     def test_client_matches_publisher_and_uses_own_channel(self):
