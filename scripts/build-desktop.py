@@ -56,6 +56,12 @@ def build():
                  'services/mcp-gateway/client_update.py', 'services/mcp-gateway/relay.signed',
                  'services/local-gpu-bridge/plugin/tailnet.py'):
         cmd.extend(['--add-data', f'{ROOT/name}{os.pathsep}{Path(name).parent}'])
+    for sub in ('services/mcp-gateway/servers', 'services/local-gpu-bridge/plugin', 'services/local-gpu-bridge/.claude-plugin'):
+        for item in sorted((ROOT/sub).rglob('*')):
+            if item.is_file() and '__pycache__' not in item.parts and item.suffix != '.pyc':
+                rel = item.relative_to(ROOT)
+                if rel.as_posix() != 'services/local-gpu-bridge/plugin/tailnet.py':
+                    cmd.extend(['--add-data', f'{item}{os.pathsep}{rel.parent}'])
     subprocess.run([*cmd, ROOT/'desktop/harbor.py'], cwd=ROOT, check=True)
     mac = sys.platform == 'darwin'
     folder = DIST/(NAME + '.app' if mac else NAME)

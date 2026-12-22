@@ -6,8 +6,17 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ['app.py', 'services/deploy/requirements.txt', 'services/deploy/transport.py',
            'services/local-gpu-bridge/plugin/tailnet.py', 'services/local-gpu-bridge/remote_privacy.py']
 SOURCES += ['services/mcp-gateway/' + name for name in
-            ('gateway.py', 'index.html', 'policy.py', 'provision.py', 'relay.py', 'sample.py', 'test_gateway.py',
-             'client_update.py', 'updates.py', 'relay.signed')]
+            ('gateway.py', 'hub.py', 'registry.py', 'index.html', 'policy.py', 'provision.py', 'relay.py', 'sample.py',
+             'test_gateway.py', 'test_hub.py', 'test_registry.py', 'client_update.py', 'updates.py', 'relay.signed')]
+SOURCES += [p.relative_to(ROOT).as_posix()
+            for sub in ('services/mcp-gateway/servers', 'services/local-gpu-bridge/plugin', 'services/local-gpu-bridge/.claude-plugin')
+            for p in sorted((ROOT/sub).rglob('*'))
+            if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc'
+            and p.relative_to(ROOT).as_posix() not in SOURCES]
+SOURCES += [p.relative_to(ROOT).as_posix()
+            for p in sorted((ROOT/'services/local-gpu-bridge').iterdir())
+            if p.is_file() and p.suffix in ('.py', '.ps1', '.gd') and not p.name.startswith('test_')
+            and p.relative_to(ROOT).as_posix() not in SOURCES]
 
 
 def build():

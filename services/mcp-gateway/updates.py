@@ -123,9 +123,12 @@ class Updater:
         self.folder = root/'updates'/self.kind
         self.enabled = (getattr(sys, 'frozen', False) or os.environ.get('HARBOR_WEB_PACKAGE') == '1')
         self.enabled = self.enabled and os.environ.get('MCP_HARBOR_UPDATES') != '0'
-        self.status = '等待检查' if self.enabled else '自动更新已关闭'
+        self.status = '等待检查' if self.enabled else '源码模式（仅检测版本）'
+        self.latest = VERSION
         self.ready = None
+        self.apply_requested = False
         self.stop = threading.Event()
+        self._lock = threading.Lock()
 
     def pending(self):
         if not self.enabled:
@@ -145,6 +148,7 @@ class Updater:
         document = fetch('latest/download/harbor.json', 16384)
         manifest = verify(document)
         release = manifest['version']
+        self.latest = release
         if version(release) <= version(VERSION):
             self.status = '已是最新版本'
             return
@@ -159,14 +163,62 @@ class Updater:
         self.ready = self.pending()
         self.status = '已安装 ' + release + '，等待空闲重启'
 
-    def monitor(self):
-        while not self.stop.is_set():
+    def check_now(self):
+        with self._lock:
             try:
-                self.check()
+                if self.enabled:
+                    self.check()
+                else:
+                    self.status = '检查更新中'
+                    document = fetch('latest/download/harbor.json', 16384)
+                    manifest = verify(document)
+                    release = manifest['version']
+                    self.latest = release
+                    if version(release) <= version(VERSION):
+                        self.status = '已是最新版本（源码模式）'
+                    else:
+                        self.status = f'发现新版本 v{release}（源码模式请 git pull 或下载发布包）'
             except urllib.error.HTTPError as exc:
-                self.status = '暂无稳定发布' if exc.code == 404 else '检查失败，将重试'
+                self.status = '暂无稳定发布' if exc.code == 404 else f'检查失败（HTTP {exc.code}）'
             except Exception:
                 self.status = '更新未通过检查，保留当前版本'
+            return self.info()
+
+    def request_apply(self):
+        with self._lock:
+            if not self.ready:
+                return False
+            self.apply_requested = True
+            self.status = '准备重启应用新版本'
+            return True
+
+    def info(self, folder=None):
+        relay_revision = None
+        if folder is not None:
+            try:
+                relay_revision = client_record(Path(folder))['revision']
+            except Exception:
+                relay_revision = None
+        return {
+            'version': VERSION,
+            'latest': self.latest,
+            'kind': self.kind,
+            'enabled': self.enabled,
+            'status': self.status,
+            'ready': bool(self.ready),
+            'apply_requested': bool(self.apply_requested),
+            'relay_revision': relay_revision,
+        }
+
+    def monitor(self):
+        while not self.stop.is_set():
+            with self._lock:
+                try:
+                    self.check()
+                except urllib.error.HTTPError as exc:
+                    self.status = '暂无稳定发布' if exc.code == 404 else '检查失败，将重试'
+                except Exception:
+                    self.status = '更新未通过检查，保留当前版本'
             if self.ready or self.stop.wait(PERIOD):
                 return
 

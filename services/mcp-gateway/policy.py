@@ -30,17 +30,19 @@ def schema(value):
     if not isinstance(value, dict):
         return value
     result = {}
-    for k, v in value.items():
+    for k, v in sorted(value.items()):
         if k in ('description', 'examples', 'example', 'title', 'default', '$schema', '$id', '$comment'):
             continue
         if k in ('properties', '$defs', 'definitions', 'dependentSchemas', 'patternProperties'):
             fields = {}
-            for field, prop in v.items():
+            for field, prop in sorted(v.items()):
                 norm = re.sub('[^a-z0-9]', '', field.lower())
                 if not safe_name(field) or norm in PRIVATE or PRIVATE_KEY.match(norm):
                     raise ValueError()
                 fields[field] = schema(prop)
             result[k] = fields
+        elif k == 'required' and isinstance(v, list) and all(isinstance(x, str) for x in v):
+            result[k] = sorted(schema(v))
         elif k in ('type', 'required', 'enum', 'items', 'additionalProperties', 'minimum', 'maximum',
                    'minLength', 'maxLength', 'minItems', 'maxItems', 'pattern', 'const', 'oneOf',
                    'anyOf', 'allOf', 'not', 'format', 'uniqueItems', 'exclusiveMinimum', 'exclusiveMaximum',

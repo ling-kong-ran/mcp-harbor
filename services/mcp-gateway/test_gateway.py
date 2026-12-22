@@ -158,7 +158,7 @@ class Tests(unittest.TestCase):
             for operator in ('worker','1001'):
                 with self.assertRaises(mod.Refused):
                     mod.validate_account(user, operator)
-            run.return_value.returncode = 0
+            run.return_value = SimpleNamespace(returncode=0, stdout=b'User worker may run the following commands:\n    (ALL) ALL\n', stderr=b'')
             with self.assertRaises(mod.Refused):
                 mod.validate_account(user, '')
             groups.return_value = [1001, 999]

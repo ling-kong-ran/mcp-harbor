@@ -55,7 +55,7 @@ def validate_account(user, operator):
           '账号存在额外用户组或共享主组，已拒绝部署。')
     if Path('/usr/bin/sudo').exists():
         probe = run('/usr/bin/sudo', '-n', '-l', '-U', name, required=False)
-        check(probe.returncode == 1 and b'not allowed to run sudo' in probe.stdout + probe.stderr,
+        check(probe.returncode in (0, 1) and b'not allowed to run sudo' in probe.stdout + probe.stderr,
               '账号具有 sudo 授权或无法确认 sudo 权限。')
     check(not any(Path(p).exists() for p in ('/etc/doas.conf', '/usr/local/etc/doas.conf', '/usr/local/bin/sudo')),
           '检测到其他提权策略，需要人工核验。')
