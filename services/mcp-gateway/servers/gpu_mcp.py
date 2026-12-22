@@ -51,10 +51,10 @@ TOOLS = [
     mcp.tool_def('blender_tasks', {'project_id': STR}, [], readonly=True),
     mcp.tool_def('blender_cancel', {'job_id': STR}, ['job_id'], readonly=False),
     mcp.tool_def('blender_stop', {'project_id': STR}, [], readonly=False),
-    mcp.tool_def('unity_start', {'project_id': STR}, ['project_id'], readonly=False),
+    mcp.tool_def('unity_start', {'project_id': STR, 'project_subdir': STR}, ['project_id'], readonly=False),
     mcp.tool_def('unity_state', {'project_id': STR}, ['project_id'], readonly=True),
     mcp.tool_def('unity_stop', {'project_id': STR}, ['project_id'], readonly=False),
-    mcp.tool_def('unreal_start', {'project_id': STR, 'uproject': STR, 'render_offscreen': BOOL}, ['project_id'], readonly=False),
+    mcp.tool_def('unreal_start', {'project_id': STR, 'project_subdir': STR, 'uproject': STR, 'render_offscreen': BOOL}, ['project_id'], readonly=False),
     mcp.tool_def('unreal_state', {'project_id': STR}, ['project_id'], readonly=True),
     mcp.tool_def('unreal_stop', {'project_id': STR}, ['project_id'], readonly=False),
     mcp.tool_def('unreal_tools', {'project_id': STR, 'query': STR, 'name': STR, 'full': BOOL}, ['project_id'], readonly=True),
@@ -205,13 +205,13 @@ class GpuRuntime:
         if name == 'blender_stop':
             return self.native.stop_blender(args.get('project_id'))
         if name == 'unity_start':
-            return self.native.unity.start(args['project_id'])
+            return self.native.unity.start(args['project_id'], project_subdir=args.get('project_subdir'))
         if name == 'unity_state':
-            return self.native.unity.state(args['project_id'])
+            return self.native.unity.editor_state(args['project_id'])
         if name == 'unity_stop':
             return self.native.unity.stop(args['project_id'])
         if name == 'unreal_start':
-            return self.native.unreal.start(args['project_id'], uproject=args.get('uproject'), render_offscreen=bool(args.get('render_offscreen', False)))
+            return self.native.unreal.start(args['project_id'], project_subdir=args.get('project_subdir'), uproject=args.get('uproject'), render_offscreen=bool(args.get('render_offscreen', False)))
         if name == 'unreal_state':
             return self.native.unreal.state(args['project_id'])
         if name == 'unreal_stop':

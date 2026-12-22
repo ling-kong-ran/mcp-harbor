@@ -275,5 +275,24 @@ for line in sys.stdin:
             with self.assertRaises(ValueError):self.control.call('approved','run')
             with self.assertRaises(ValueError):self.control.call('approved','batch')
 
+    def test_start_supports_relative_project_subdir_and_blocks_switching_while_running(self):
+        alt = self.root / 'tools' / 'vfx_verify' / 'unity_clean'
+        for folder in ('Assets', 'Packages', 'ProjectSettings'):
+            (alt / folder).mkdir(parents=True)
+        res = self.control.start('approved', project_subdir='tools/vfx_verify/unity_clean')
+        self.assertTrue(res['started'])
+        self.assertEqual(res['project_subdir'], 'tools/vfx_verify/unity_clean')
+        self.assertIn(str(alt.resolve()), self.calls[-1][0][0])
+        self.assertEqual(self.control.editor_state('approved')['running'], True)
+        # Re-calling with same subdir is idempotent; different subdir fails while running.
+        same = self.control.start('approved', project_subdir='tools/vfx_verify/unity_clean')
+        self.assertTrue(same['already_running'])
+        with self.assertRaisesRegex(ValueError, 'project_subdir'):
+            self.control.start('approved', project_subdir='unity')
+        # Path traversal rejected
+        with self.assertRaises(ValueError):
+            self.control.start('approved', project_subdir='../outside')
+        self.control.stop('approved')
+
 
 if __name__=='__main__':unittest.main()

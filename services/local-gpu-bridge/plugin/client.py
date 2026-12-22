@@ -143,7 +143,7 @@ TRIPO_FILE_NAMES = {t['name'] for t in TRIPO_FILE_TOOLS}
 TRIPO_STATIC_NAMES = {t['name'] for t in TRIPO_TOOLS}
 
 UNITY_TOOLS = [
-    tool('unity_start','Start managed Unity Editor in -automated mode (pulls Git first if configured). Poll unity_editor_state then unity_tools.',{'project_id':STR},['project_id'],False),
+    tool('unity_start','Start managed Unity Editor in -automated mode (pulls Git first if configured). Optionally pass project_subdir (project-relative subfolder) to override the configured unity_subdir for this session. Poll unity_editor_state then unity_tools.',{'project_id':STR,'project_subdir':STR},['project_id'],False),
     tool('unity_editor_state','Read managed Unity automation mode, Pipeline health and covered blocking dialogs without blocking the main thread.',{'project_id':STR},['project_id']),
     tool('unity_recover','Restart only the managed Unity Editor in automated mode when blocked (requires discard_changes=true; never retries edits). Reuse request_id on uncertain responses.',{'project_id':STR,'discard_changes':{'type':'boolean'},'request_id':{'type':'string','pattern':'^[a-f0-9]{32}$'}},['project_id','discard_changes'],False),
     tool('unity_stop','Stop only the managed Unity Editor for this project. Save scene changes first.',{'project_id':STR},['project_id'],False),
@@ -153,8 +153,8 @@ UNITY_TOOLS = [
 ]
 
 UNREAL_TOOLS = [
-    tool('unreal_start','Start managed Unreal Engine 5.8 Editor with official ModelContextProtocol server enabled on a dedicated loopback port (pulls Git first if configured). Poll unreal_state then unreal_tools.',
-         {'project_id':STR,'uproject':STR,'render_offscreen':{'type':'boolean'}},['project_id'],False),
+    tool('unreal_start','Start managed Unreal Engine 5.8 Editor with official ModelContextProtocol server enabled on a dedicated loopback port (pulls Git first if configured). Optionally pass project_subdir (project-relative folder containing .uproject) or uproject (relative .uproject path). Poll unreal_state then unreal_tools.',
+         {'project_id':STR,'project_subdir':STR,'uproject':STR,'render_offscreen':{'type':'boolean'}},['project_id'],False),
     tool('unreal_state','Check whether the managed Unreal Editor is running and its official MCP server is ready without blocking.',{'project_id':STR},['project_id']),
     tool('unreal_stop','Stop only the managed Unreal Editor for this project. Save unsaved assets first.',{'project_id':STR},['project_id'],False),
     tool('unreal_tools','List official Unreal MCP tools. Use query to search names and descriptions, name for one exact input schema, or full=true for the complete catalog.',

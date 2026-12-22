@@ -11,8 +11,19 @@ import urllib.request
 from collections import Counter
 from contextlib import contextmanager
 from native_unity_commands import TOOLS as QUALIFIED_TOOLS, BY_NAME, invoke
-from native_control import inside
+from native_control import clean_relative, inside
 from remote_privacy import remote_text
+
+
+def normalize_project_subdir(project_subdir):
+    if project_subdir is None:
+        return None
+    if not isinstance(project_subdir, str):
+        raise ValueError('project_subdir must be a project-relative directory path.')
+    cleaned = project_subdir.strip().rstrip('/')
+    if cleaned in ('', '.'):
+        return ''
+    return clean_relative(cleaned)
 
 # No general shell, C# eval, machine diagnostics, account management, or desktop fallback.
 EXCLUDED = 'exec,script.eval,script.eval_file,system.*,environment.*,network.*,auth.*,account.*,license.*,desktop.*'
@@ -155,6 +166,7 @@ class UnityControl:
         self.native = native
         self.editor = None
         self.editor_project = None
+        self.editor_subdir = None
         self.editor_log = None
         self.rpc_process = None
         self.pipeline_ready = False
@@ -194,12 +206,21 @@ class UnityControl:
         env.pop('UNITY_MCP_DESKTOP_FALLBACK', None)
         return env
 
-    def project(self, project_id):
-        project, root = self.native.project(project_id)
-        relative = project.get('unity_subdir', '')
-        root = inside(root, relative) if relative else root
-        if not all((root / part).is_dir() for part in ('Assets','Packages','ProjectSettings')):
-            raise ValueError('The approved project is not a Unity project. Configure its Unity subfolder locally.')
+    def resolve_project(self, project_id, project_subdir=None, *, require_layout=True):
+        project, repo_root = self.native.project(project_id)
+        if project_subdir is not None:
+            relative = normalize_project_subdir(project_subdir)
+        elif self.editor_subdir is not None and self.editor_project == project_id:
+            relative = self.editor_subdir
+        else:
+            relative = project.get('unity_subdir', '')
+        root = inside(repo_root, relative) if relative else repo_root
+        if require_layout and not all((root / part).is_dir() for part in ('Assets','Packages','ProjectSettings')):
+            raise ValueError('The approved project is not a Unity project. Configure its Unity subfolder locally or pass project_subdir.')
+        return project, root, relative
+
+    def project(self, project_id, project_subdir=None):
+        project, root, _ = self.resolve_project(project_id, project_subdir=project_subdir, require_layout=True)
         return project, root
 
     def status(self):
@@ -270,7 +291,8 @@ class UnityControl:
             raise ValueError('Recovery discards unsaved Unity changes. Save first or explicitly set discard_changes=true.')
         if not isinstance(request_id,str) or not re.fullmatch('[a-f0-9]{32}',request_id):
             raise ValueError('Provide a 32-character request_id; reuse it after uncertain recovery responses.')
-        self.project(project_id)
+        active_subdir = self.editor_subdir if self.editor_project == project_id else None
+        self.project(project_id, project_subdir=active_subdir)
         if not self.lock.acquire(timeout=2):
             raise ValueError('A Unity request is still in flight. Wait for it to finish or time out, then retry recovery; no editor was stopped.')
         try:
@@ -283,35 +305,42 @@ class UnityControl:
             self.native.guard.require('unity');self.native.guard.require('unity-cli')
             self.recovery_requests[request_id]={'project_id':project_id,'error':True}
             self.stop(project_id)
-            result={**self.start(project_id),'restarted':True,'automated':True,'edits_retried':False}
+            result={**self.start(project_id, project_subdir=active_subdir),'restarted':True,'automated':True,'edits_retried':False}
             self.recovery_requests[request_id]=result
             return result
         finally:self.lock.release()
 
-    def running_start(self, project_id):
+    def running_start(self, project_id, project_subdir=None):
         # The caller holds the editor session lock.
         if self.editor is None or self.editor.poll() is not None:
             return None
         if self.editor_project != project_id:
             raise ValueError('Stop the managed Unity Editor before switching projects.')
-        return {'started':True, 'project_id':project_id, 'already_running':True}
+        if project_subdir is not None:
+            requested = normalize_project_subdir(project_subdir)
+            if requested != (self.editor_subdir or ''):
+                raise ValueError('Stop the managed Unity Editor before switching project_subdir.')
+        return {'started':True, 'project_id':project_id, 'project_subdir':self.editor_subdir or '', 'already_running':True}
 
-    def start(self, project_id):
+    def start(self, project_id, project_subdir=None):
         with self.lock:
-            project, root = self.project(project_id)
+            normalized = normalize_project_subdir(project_subdir)
+            project, root, relative = self.resolve_project(project_id, project_subdir=normalized, require_layout=False)
             self.native.guard.require('unity'); self.native.guard.require('unity-cli')
-            running = self.running_start(project_id)
+            running = self.running_start(project_id, project_subdir=normalized)
             if running:
                 return running
             if self.editor: self.editor.close(); self.editor = None
             self.close_rpc()
-            with startup_lock(root):
-                if project.get('git',{}).get('enabled') and project['git'].get('auto_pull_before_render'):
-                    from native_git import git_for
-                    _, repository = self.native.project(project_id)
+            if project.get('git',{}).get('enabled') and project['git'].get('auto_pull_before_render'):
+                from native_git import git_for
+                _, repository = self.native.project(project_id)
+                if root.is_dir():
+                    with startup_lock(root):
+                        git_for(self.native, project, repository).pull(uuid.uuid4().hex)
+                else:
                     git_for(self.native, project, repository).pull(uuid.uuid4().hex)
-                    # Revalidate the editor directory after updating a nested project.
-                    self.project(project_id)
+            project, root, relative = self.resolve_project(project_id, project_subdir=normalized, require_layout=True)
             log = (self.session_dir or pathlib.Path(self.settings().get('unity_data_dir') or self.native.root/'unity'))/'editor.log'
             log.parent.mkdir(parents=True, exist_ok=True)
             if log.is_file():
@@ -323,7 +352,8 @@ class UnityControl:
             args = [self.settings()['unity_executable'], '-projectPath', str(root), '-automated', '-logFile', str(log), '-force-d3d11', '-job-worker-count', '4']
             self.editor = self.native.process_factory(args, root, log, self.environment(), show_window=True, process_limit=128)
             self.editor_project = project_id
-            return {'started':True,'project_id':project_id,'ready':False,'automated':True,
+            self.editor_subdir = relative
+            return {'started':True,'project_id':project_id,'project_subdir':relative,'ready':False,'automated':True,
                 'recovered_scenes':recovered,
                 'next':'Wait for project import, then call unity_tools. No desktop screenshot fallback is enabled.'}
 
@@ -333,7 +363,7 @@ class UnityControl:
             if self.editor_project not in (None, project_id): raise ValueError('This is not the managed Unity project.')
             self.close_rpc()
             if self.editor: self.editor.stop(); self.editor.close()
-            self.editor = None; self.editor_project = None
+            self.editor = None; self.editor_project = None; self.editor_subdir = None
             return {'stopped':True}
 
     def close_rpc(self):
@@ -450,7 +480,8 @@ class UnityControl:
             header = stream.read(24)
         if len(header) != 24 or header[:16] != b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR':
             raise ValueError('Unity returned an invalid PNG.')
-        download = pathlib.PurePosixPath(project.get('unity_subdir') or '') / relative
+        active_subdir = self.editor_subdir if self.editor_subdir is not None else (project.get('unity_subdir') or '')
+        download = pathlib.PurePosixPath(active_subdir) / relative
         return {'project_id':project_id, 'path':download.as_posix(), 'bytes':current.st_size,
                 'width':int.from_bytes(header[16:20], 'big'), 'height':int.from_bytes(header[20:24], 'big')}
 
@@ -486,7 +517,8 @@ class UnityControl:
                         action = {**action, 'capture':{**capture, 'save_path':path, 'include_image':False}}
                         args = {**arguments, 'on_met':action}
                         result = self._send('tools/call', {'name':name, 'arguments':args})
-                        return {**result, 'capture_path':(pathlib.PurePosixPath(project.get('unity_subdir') or '') / path).as_posix()}
+                        active_subdir = self.editor_subdir if self.editor_subdir is not None else (project.get('unity_subdir') or '')
+                        return {**result, 'capture_path':(pathlib.PurePosixPath(active_subdir) / path).as_posix()}
                 return self._send('tools/call',{'name':name,'arguments':arguments})
             except (OSError, BrokenPipeError):
                 logging.exception('Unity MCP transport stopped')
@@ -498,10 +530,24 @@ class UnityProjects:
         self.native = native
         self.base = UnityControl(native)
         self.sessions = {}
+        self.active_subdirs = {}
 
-    def session(self, ident):
+    def _effective_subdir(self, ident, project_subdir=None):
+        project, repo_root = self.native.project(ident)
+        if project_subdir is not None:
+            relative = normalize_project_subdir(project_subdir)
+        elif ident in self.active_subdirs:
+            relative = self.active_subdirs[ident]
+        else:
+            relative = project.get('unity_subdir', '')
+        target = inside(repo_root, relative) if relative else repo_root
+        return project, repo_root, target, relative
+
+    def session(self, ident, project_subdir=None, *, require_layout=True):
         import hashlib
-        project, root = self.base.project(ident)
+        _, _, root, relative = self._effective_subdir(ident, project_subdir=project_subdir)
+        if require_layout and not all((root / part).is_dir() for part in ('Assets','Packages','ProjectSettings')):
+            raise ValueError('The approved project is not a Unity project. Configure its Unity subfolder locally or pass project_subdir.')
         with self.native.lock:
             if root not in self.sessions:
                 data = pathlib.Path(self.base.settings().get('unity_data_dir') or self.native.root/'unity')
@@ -526,8 +572,13 @@ class UnityProjects:
             try:
                 editor = session.editor
                 if editor is not None and editor.poll() is not None:
+                    old_project = session.editor_project
                     session.editor = None
                     session.editor_project = None
+                    session.editor_subdir = None
+                    if old_project:
+                        with self.native.lock:
+                            self.active_subdirs.pop(old_project, None)
                     try:
                         session.close_rpc()
                     finally:
@@ -538,29 +589,52 @@ class UnityProjects:
     def editor_state(self, project_id):
         return self.session(project_id).editor_state(project_id)
 
-    def dispatch(self, project_id, method, *args):
+    def dispatch(self, project_id, method, *args, project_subdir=None):
         launching = method in ('start','recover')
         with self.native.operation(project_id,'unity' if launching else None,
                                    busy_timeout=2 if method=='recover' else 45 if method=='start' else 180) as (_,root):
-            session = self.session(project_id)
+            if method == 'start' and project_subdir is not None:
+                requested = normalize_project_subdir(project_subdir)
+                prev_subdir = self.active_subdirs.get(project_id)
+                if prev_subdir is not None and prev_subdir != requested:
+                    prev_session = self.session(project_id, project_subdir=prev_subdir, require_layout=False)
+                    if prev_session.editor is not None and prev_session.editor.poll() is None:
+                        raise ValueError('Stop the managed Unity Editor before switching project_subdir.')
+            session = self.session(project_id, project_subdir=project_subdir, require_layout=not (method == 'start'))
             try:
-                return getattr(session,method)(project_id,*args)
+                if method == 'start':
+                    result = session.start(project_id, project_subdir=project_subdir)
+                else:
+                    result = getattr(session,method)(project_id,*args)
+                if method == 'start' and session.editor_project == project_id:
+                    with self.native.lock:
+                        self.active_subdirs[project_id] = session.editor_subdir or ''
+                elif method == 'stop':
+                    with self.native.lock:
+                        self.active_subdirs.pop(project_id, None)
+                return result
             finally:
                 if launching and session.editor_project == project_id and session.editor is not None:
                     self.native.capacity.track(('unity',root,project_id),session.editor)
 
-    def start(self, project_id):
-        session = self.session(project_id)
+    def start(self, project_id, project_subdir=None):
+        normalized = normalize_project_subdir(project_subdir)
+        prev_subdir = self.active_subdirs.get(project_id)
+        if prev_subdir is not None and normalized is not None and prev_subdir != normalized:
+            prev_session = self.session(project_id, project_subdir=prev_subdir, require_layout=False)
+            if prev_session.editor is not None and prev_session.editor.poll() is None:
+                raise ValueError('Stop the managed Unity Editor before switching project_subdir.')
+        session = self.session(project_id, project_subdir=normalized, require_layout=False)
         if session.lock.acquire(blocking=False):
             try:
-                running = session.running_start(project_id)
+                running = session.running_start(project_id, project_subdir=normalized)
                 if running:
                     self.native.guard.require('unity')
                     self.native.guard.require('unity-cli')
                     return running
             finally:
                 session.lock.release()
-        return self.dispatch(project_id,'start')
+        return self.dispatch(project_id,'start',project_subdir=normalized)
 
     def stop(self, project_id):
         return self.dispatch(project_id,'stop')

@@ -12,8 +12,19 @@ import urllib.error
 import urllib.request
 import uuid
 
-from native_control import inside, private_result, private_text
+from native_control import clean_relative, inside, private_result, private_text
 from remote_privacy import remote_json
+
+
+def _normalize_relative(value, field_name):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f'{field_name} must be a project-relative path.')
+    cleaned = value.strip().rstrip('/')
+    if cleaned in ('', '.'):
+        return ''
+    return clean_relative(cleaned)
 
 # Block host-escape, outbound-client, credential, and desktop-capture tool names.
 DENIED = re.compile(
@@ -57,6 +68,7 @@ class UnrealControl:
         self.session_dir = session_dir
         self.editor = None
         self.editor_project = None
+        self.editor_subdir = None
         self.editor_uproject = None
         self.editor_log = None
         self.port = None
@@ -85,24 +97,41 @@ class UnrealControl:
         env['UE_TELEMETRY_DISABLE'] = '1'
         return env
 
-    def resolve_uproject(self, project_id, uproject=None):
+    def resolve_uproject(self, project_id, project_subdir=None, uproject=None, *, require_exists=True):
         project, root = self.native.project(project_id)
-        if uproject is not None:
-            if not isinstance(uproject, str) or not uproject.strip():
-                raise ValueError('uproject must be a project-relative .uproject path.')
-            target = inside(root, uproject.strip())
-            if target.suffix.lower() != '.uproject' or not target.is_file():
-                raise ValueError('Select an existing project-relative .uproject file.')
-            return project, target.parent, target
+        norm_uproj = _normalize_relative(uproject, 'uproject')
+        norm_sub = _normalize_relative(project_subdir, 'project_subdir')
 
-        subdir = project.get('unreal_subdir', '')
+        if norm_uproj is not None and norm_sub is not None:
+            raise ValueError('Provide either project_subdir or uproject, not both.')
+        if norm_uproj is not None:
+            if not norm_uproj:
+                raise ValueError('uproject must be a project-relative .uproject path.')
+            target = inside(root, norm_uproj)
+            if target.suffix.lower() != '.uproject' or (require_exists and not target.is_file()):
+                raise ValueError('Select an existing project-relative .uproject file.')
+            rel_sub = '' if target.parent == root else target.parent.relative_to(root).as_posix()
+            return project, target.parent, target, rel_sub
+
+        if norm_sub is not None and norm_sub.lower().endswith('.uproject'):
+            target = inside(root, norm_sub)
+            if require_exists and not target.is_file():
+                raise ValueError('Select an existing project-relative .uproject file.')
+            rel_sub = '' if target.parent == root else target.parent.relative_to(root).as_posix()
+            return project, target.parent, target, rel_sub
+
+        subdir = norm_sub if norm_sub is not None else project.get('unreal_subdir', '')
         search_root = inside(root, subdir) if subdir else root
+        if not require_exists:
+            return project, search_root, None, subdir
+        if not search_root.is_dir():
+            raise ValueError('The requested Unreal project_subdir does not exist.')
         candidates = sorted(p for p in search_root.glob('*.uproject') if p.is_file() and not p.is_symlink())
         if len(candidates) == 1:
-            return project, candidates[0].parent, candidates[0]
+            return project, candidates[0].parent, candidates[0], subdir
         if len(candidates) > 1:
             raise ValueError('Multiple .uproject files found. Configure unreal_subdir locally or pass uproject.')
-        raise ValueError('No .uproject file found in this approved project. Configure unreal_subdir or pass uproject.')
+        raise ValueError('No .uproject file found in this approved project. Configure unreal_subdir or pass project_subdir / uproject.')
 
     def status(self):
         settings = self.settings()
@@ -197,20 +226,24 @@ class UnrealControl:
             return reply.get('result', {})
         raise ValueError('Unreal MCP session could not be established.')
 
-    def running_start(self, project_id):
+    def running_start(self, project_id, project_subdir=None, uproject=None):
         if self.editor is None or self.editor.poll() is not None:
             return None
         if self.editor_project != project_id:
             raise ValueError('Stop the managed Unreal Editor before switching projects.')
-        return {'started': True, 'project_id': project_id, 'already_running': True}
+        if project_subdir is not None or uproject is not None:
+            _, _, req_uproj, req_sub = self.resolve_uproject(project_id, project_subdir=project_subdir, uproject=uproject, require_exists=False)
+            if req_sub != (self.editor_subdir or '') or (req_uproj is not None and self.editor_uproject and req_uproj.resolve() != self.editor_uproject.resolve()):
+                raise ValueError('Stop the managed Unreal Editor before switching project_subdir.')
+        return {'started': True, 'project_id': project_id, 'project_subdir': self.editor_subdir or '', 'already_running': True}
 
-    def start(self, project_id, uproject=None, render_offscreen=False, port=None):
+    def start(self, project_id, project_subdir=None, uproject=None, render_offscreen=False, port=None):
         if type(render_offscreen) is not bool:
             raise ValueError('render_offscreen must be boolean.')
         with self.lock:
-            project, proj_dir, uproj_file = self.resolve_uproject(project_id, uproject)
+            project, _, _, _ = self.resolve_uproject(project_id, project_subdir=project_subdir, uproject=uproject, require_exists=False)
             self.native.guard.require('unreal')
-            running = self.running_start(project_id)
+            running = self.running_start(project_id, project_subdir=project_subdir, uproject=uproject)
             if running:
                 return running
             if self.editor:
@@ -223,7 +256,8 @@ class UnrealControl:
                 from native_git import git_for
                 _, repository = self.native.project(project_id)
                 git_for(self.native, project, repository).pull(uuid.uuid4().hex)
-                project, proj_dir, uproj_file = self.resolve_uproject(project_id, uproject)
+
+            project, proj_dir, uproj_file, rel_sub = self.resolve_uproject(project_id, project_subdir=project_subdir, uproject=uproject, require_exists=True)
 
             exe = self.settings().get('unreal_executable', '')
             if not exe or not pathlib.Path(exe).is_file():
@@ -272,10 +306,14 @@ class UnrealControl:
                 show_window=not render_offscreen, process_limit=128,
             )
             self.editor_project = project_id
+            self.editor_subdir = rel_sub
             self.editor_uproject = uproj_file
+            _, repo_root = self.native.project(project_id)
             return {
                 'started': True,
                 'project_id': project_id,
+                'project_subdir': rel_sub,
+                'uproject': uproj_file.relative_to(repo_root).as_posix(),
                 'ready': False,
                 'render_offscreen': render_offscreen,
                 'next': 'Poll unreal_state until ready=true, then call unreal_tools.',
@@ -316,6 +354,7 @@ class UnrealControl:
                 self.editor.close()
             self.editor = None
             self.editor_project = None
+            self.editor_subdir = None
             self.editor_uproject = None
             self.session_id = None
             self.mcp_ready = False
@@ -409,6 +448,7 @@ class UnrealProjects:
                 if editor is not None and editor.poll() is not None:
                     session.editor = None
                     session.editor_project = None
+                    session.editor_subdir = None
                     session.editor_uproject = None
                     session.session_id = None
                     session.mcp_ready = False
@@ -419,11 +459,11 @@ class UnrealProjects:
     def state(self, project_id):
         return self.session(project_id).editor_state(project_id)
 
-    def start(self, project_id, uproject=None, render_offscreen=False):
+    def start(self, project_id, project_subdir=None, uproject=None, render_offscreen=False):
         session = self.session(project_id)
         if session.lock.acquire(blocking=False):
             try:
-                running = session.running_start(project_id)
+                running = session.running_start(project_id, project_subdir=project_subdir, uproject=uproject)
                 if running:
                     self.native.guard.require('unreal')
                     return running
@@ -434,7 +474,7 @@ class UnrealProjects:
             with self.native.lock:
                 port = session.port if (session.editor and session.editor.poll() is None) else self._allocate_port()
             try:
-                return session.start(project_id, uproject=uproject, render_offscreen=render_offscreen, port=port)
+                return session.start(project_id, project_subdir=project_subdir, uproject=uproject, render_offscreen=render_offscreen, port=port)
             finally:
                 if session.editor_project == project_id and session.editor is not None:
                     self.native.capacity.track(('unreal', root, project_id), session.editor)

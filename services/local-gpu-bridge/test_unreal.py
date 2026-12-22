@@ -217,6 +217,36 @@ class UnrealControlTests(unittest.TestCase):
             control.unreal.start('uegame')
         with self.assertRaises(ValueError):
             control.unreal.start('uegame', uproject='../outside.uproject')
+        with self.assertRaises(ValueError):
+            control.unreal.start('uegame', project_subdir='../outside')
+
+    def test_start_supports_relative_project_subdir_and_blocks_switching_while_running(self):
+        sub = self.proj / 'tools' / 'vfx_verify' / 'unreal_clean'
+        sub.mkdir(parents=True)
+        (sub / 'CleanFX.uproject').write_text('{"FileVersion": 3}', encoding='utf-8')
+        launched = {}
+        fake_proc = _FakeProcess()
+
+        def factory(args, cwd, log, env=None, show_window=False, process_limit=1):
+            launched['args'] = list(args)
+            launched['cwd'] = cwd
+            return fake_proc
+
+        control = NativeControl(self.cfg, guard=self.guard, process_factory=factory)
+        control.capacity = RenderCapacity(2, probe=lambda: 4)
+        control.unreal._allocate_port = lambda: self.port
+
+        started = control.unreal.start('uegame', project_subdir='tools/vfx_verify/unreal_clean')
+        self.assertTrue(started['started'])
+        self.assertEqual(started['project_subdir'], 'tools/vfx_verify/unreal_clean')
+        self.assertEqual(started['uproject'], 'tools/vfx_verify/unreal_clean/CleanFX.uproject')
+        self.assertEqual(launched['cwd'], sub.resolve())
+
+        same = control.unreal.start('uegame', project_subdir='tools/vfx_verify/unreal_clean')
+        self.assertTrue(same['already_running'])
+        with self.assertRaisesRegex(ValueError, 'project_subdir'):
+            control.unreal.start('uegame', project_subdir='')
+        control.unreal.stop('uegame')
 
 
 if __name__ == '__main__':
