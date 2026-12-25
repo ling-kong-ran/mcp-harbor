@@ -1,11 +1,12 @@
-# Repository operation policy
+# Developer Notes (`orca-tools` v2)
 
-Use `python scripts/git-vps-time.py` instead of plain `git` when running Git in
-this repository, especially commit/tag/merge/push. The verified receiving VPS
-uses UTC; the wrapper sets the Git process timezone to UTC without changing the
-Windows timezone. Do not set author or committer dates to the workstation zone.
-
-Do not rewrite existing commit history or rename tracked assets as a side effect
-of timestamp privacy changes. Those actions change commit IDs or asset references
-and require a separately scoped migration. Git fetch/pull do not transfer source
-filesystem mtimes; transferred render outputs use the VPS receiver timestamp.
+- Core server (`gpu_mcp/`) and cross-platform client (`client/gpu_mcp_client.py`) use **Python 3.10+ standard library only** (zero third-party runtime dependencies).
+- Keep the remote boundary strictly private:
+  - Never bind remote MCP listeners to `0.0.0.0` or public IPs.
+  - All remote JSON responses pass through `gpu_mcp.privacy.redact_json` and PNG artifacts through `strip_png_metadata`.
+  - Never expose host paths, hostnames, usernames, GPU/CPU models, or `+08:00` timestamps.
+- Keep tool schemas lean and strictly sorted alphabetically in `gpu_mcp/tools.py` for LLM Prompt Cache stability.
+- Run the full verification suite after every change:
+  ```sh
+  python -m unittest discover -s tests -v
+  ```

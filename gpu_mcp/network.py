@@ -1,0 +1,142 @@
+"""Multi-peer private network authorization with TTL-cached Tailscale verification.
+
+Supports both:
+- Tailscale peers (100.64.0.0/10), verified against `tailscale status --json` with a 30s TTL cache.
+- Private WireGuard / Host-Only peers (e.g. Win11 VM 10.203.73.2 -> 10.203.73.1),
+  verified by exact bound interface + peer IP + constant-time Bearer token.
+"""
+import hmac
+import ipaddress
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import threading
+import time
+
+TAILSCALE_NET = ipaddress.IPv4Network('100.64.0.0/10')
+
+
+class TailscaleCache:
+    """Caches `tailscale status --json` to avoid spawning a subprocess per HTTP call."""
+
+    def __init__(self, ttl_seconds=30.0):
+        self.ttl = float(ttl_seconds)
+        self._lock = threading.Lock()
+        self._expires_at = 0.0
+        self._own = None
+        self._peers = frozenset()
+
+    def _find_cli(self):
+        exe = shutil.which('tailscale')
+        if exe:
+            return exe
+        candidates = (
+            pathlib.Path(os.environ.get('ProgramFiles', 'C:/Program Files')) / 'Tailscale/tailscale.exe',
+            pathlib.Path('/Applications/Tailscale.app/Contents/MacOS/Tailscale'),
+        )
+        return next((str(p) for p in candidates if p.is_file()), None)
+
+    def _probe(self):
+        exe = self._find_cli()
+        if not exe:
+            return None, frozenset()
+        flags = 0x08000000 if os.name == 'nt' else 0
+        try:
+            proc = subprocess.run([exe, 'status', '--json'], capture_output=True, timeout=6, creationflags=flags)
+            if proc.returncode != 0:
+                return None, frozenset()
+            data = json.loads(proc.stdout)
+            if data.get('BackendState') != 'Running':
+                return None, frozenset()
+            own_ips = [
+                ip for ip in data.get('Self', {}).get('TailscaleIPs', [])
+                if ':' not in ip and ipaddress.IPv4Address(ip) in TAILSCALE_NET
+            ]
+            if len(own_ips) != 1:
+                return None, frozenset()
+            peer_ips = set()
+            for node in (data.get('Peer') or {}).values():
+                for ip in node.get('TailscaleIPs', []):
+                    if ':' not in ip and ipaddress.IPv4Address(ip) in TAILSCALE_NET:
+                        peer_ips.add(ip)
+            return own_ips[0], frozenset(peer_ips)
+        except Exception:
+            return None, frozenset()
+
+    def status(self, force=False):
+        now = time.monotonic()
+        with self._lock:
+            if not force and now < self._expires_at:
+                return self._own, self._peers
+            own, peers = self._probe()
+            self._own = own
+            self._peers = peers
+            self._expires_at = now + (self.ttl if own else 5.0)
+            return own, peers
+
+    def accepts(self, local_ip, peer_ip):
+        try:
+            if ipaddress.IPv4Address(local_ip) not in TAILSCALE_NET:
+                return False
+            if ipaddress.IPv4Address(peer_ip) not in TAILSCALE_NET:
+                return False
+        except ValueError:
+            return False
+        own, peers = self.status()
+        if own == local_ip and peer_ip != own and peer_ip in peers:
+            return True
+        # Re-probe once on miss in case a peer just came online.
+        own, peers = self.status(force=True)
+        return own == local_ip and peer_ip != own and peer_ip in peers
+
+
+class PeerAuthenticator:
+    """Authenticates incoming HTTP requests against configured private/Tailscale peers."""
+
+    def __init__(self, config_store, ts_cache=None):
+        self.config_store = config_store
+        self.ts_cache = ts_cache or TailscaleCache()
+
+    def authenticate(self, local_ip, remote_ip, headers):
+        """Return matching Peer dict if authorized, else None."""
+        # Reject browser cross-origin requests (DNS rebinding / CSRF protection).
+        if 'Origin' in headers:
+            return None
+        auth_headers = headers.get_all('Authorization', []) if hasattr(headers, 'get_all') else [headers.get('Authorization', '')]
+        if len(auth_headers) != 1:
+            return None
+        presented = auth_headers[0]
+        if not isinstance(presented, str) or not presented.startswith('Bearer '):
+            return None
+
+        with self.config_store.lock:
+            peers = list(self.config_store.data.get('peers') or [])
+
+        for peer in peers:
+            if not peer.get('enabled', True):
+                continue
+            if peer.get('peer_ip') != remote_ip:
+                continue
+            if peer.get('listen_ip') and peer.get('listen_ip') != local_ip:
+                continue
+            expected = 'Bearer ' + peer.get('token', '')
+            if not hmac.compare_digest(presented.encode('utf-8'), expected.encode('utf-8')):
+                continue
+            if peer.get('network_type') == 'tailscale':
+                if not self.ts_cache.accepts(local_ip, remote_ip):
+                    return None
+            else:
+                # Private WireGuard / Host-Only link: strictly RFC1918 or loopback (never 100.64/10).
+                try:
+                    l_addr = ipaddress.IPv4Address(local_ip)
+                    r_addr = ipaddress.IPv4Address(remote_ip)
+                    if l_addr in TAILSCALE_NET or r_addr in TAILSCALE_NET:
+                        return None
+                    if not ((l_addr.is_private or l_addr.is_loopback) and (r_addr.is_private or r_addr.is_loopback)):
+                        return None
+                except ValueError:
+                    return None
+            return dict(peer)
+        return None

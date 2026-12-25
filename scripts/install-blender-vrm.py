@@ -6,15 +6,22 @@ CHECKSUM = '228e622d158fbbf070b1b49547708f360a223873f00fa81a42170794492e6db9'
 
 
 def install(root, archive=None):
-    root = root.resolve(); config = json.loads((root/'config.json').read_text(encoding='utf-8-sig'))
-    executable = pathlib.Path(config['native']['blender_executable'])
-    if executable.name != 'blender-local-gpu.exe' or not executable.is_file():
-        raise ValueError('Configure the dedicated managed Blender executable first.')
     import sys
-    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]/'services/local-gpu-bridge'))
-    from native_process import EgressGuard
-    EgressGuard(config['native']).require('blender')
-    cache = root/'native/vrm-install'; cache.mkdir(parents=True, exist_ok=True)
+    repo_root = pathlib.Path(__file__).resolve().parents[1]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from gpu_mcp.config import ConfigStore
+    from gpu_mcp.process import EgressGuard
+
+    root = root.resolve()
+    store = ConfigStore(root / 'config.json')
+    raw_exe = store.data.get('engines', {}).get('blender_executable') or ''
+    executable = pathlib.Path(raw_exe) if raw_exe else pathlib.Path('')
+    if executable.name.lower() != 'blender-local-gpu.exe' or not executable.is_file():
+        raise ValueError('Configure the dedicated managed blender-local-gpu.exe first.')
+    EgressGuard(store).require('blender')
+    cache = root / 'vrm-install'
+    cache.mkdir(parents=True, exist_ok=True)
     archive = archive.resolve() if archive else cache/'VRM_Addon_for_Blender-Extension-4_10_2.zip'
     if not archive.exists():
         request = urllib.request.Request(URL, headers={'User-Agent': 'Orca-Tools'})
@@ -47,13 +54,13 @@ pathlib.Path(REPORT).write_text(json.dumps({'installed':True,'enabled':True,'vrm
     with (cache/'install.log').open('wb') as log:
         run = subprocess.run([str(executable), '--background', '--disable-autoexec', '--python-exit-code', '1', '--python', str(script)],
             stdin=subprocess.DEVNULL, stdout=log, stderr=log, timeout=180, creationflags=0x08000000)
-    if run.returncode or not report.is_file(): raise ValueError('VRM install failed. Check the local native/vrm-install/install.log.')
+    if run.returncode or not report.is_file(): raise ValueError('VRM install failed. Check the local vrm-install/install.log.')
     return json.loads(report.read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--data-dir', type=pathlib.Path, default=pathlib.Path(os.environ.get('LOCALAPPDATA', ''))/'LocalGpuBridge')
+    parser.add_argument('--data-dir', type=pathlib.Path, default=pathlib.Path(os.environ.get('LOCALAPPDATA', '')) / 'GpuMcp')
     parser.add_argument('--archive', type=pathlib.Path, help='Optional offline ZIP with the pinned checksum')
     args = parser.parse_args()
     print(json.dumps(install(args.data_dir, args.archive)))

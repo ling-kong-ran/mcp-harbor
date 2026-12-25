@@ -1,0 +1,663 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GPU MCP v2 — Pure GPU Service Control</title>
+<style>
+:root{--bg:#0d1117;--surf:#161b22;--sub:#1c2128;--bdr:#2b323d;--txt:#e6edf3;--mut:#8b949e;--acc:#3b82f6;--acc2:#2563eb;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--r:10px}
+[data-theme="light"]{--bg:#f4f6f9;--surf:#ffffff;--sub:#f8fafc;--bdr:#d8e0ea;--txt:#0f172a;--mut:#64748b;--acc:#2563eb;--acc2:#1d4ed8;--ok:#059669;--warn:#d97706;--bad:#e11d48}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+.wrap{max-width:1180px;margin:0 auto;padding:18px 20px 48px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--bdr)}
+.brand{display:flex;align-items:center;gap:10px}
+.brand h1{margin:0;font-size:17px;font-weight:700}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--bdr);background:var(--sub);color:var(--mut)}
+.pill.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+.pill.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+.pill.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent)}
+.pill.acc{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent)}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+nav button{background:transparent;color:var(--mut);border:1px solid transparent;border-radius:8px;padding:7px 14px;cursor:pointer;font-weight:600}
+nav button:hover{background:var(--sub);color:var(--txt)}
+nav button.active{background:var(--surf);color:var(--txt);border-color:var(--bdr)}
+.grid{display:grid;gap:12px}
+.grid-3{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.grid-2{grid-template-columns:repeat(auto-fit,minmax(360px,1fr))}
+.card{background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:14px 16px}
+.card h2{margin:0 0 10px;font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.muted{color:var(--mut);font-size:12px}
+.bar{height:8px;background:var(--sub);border-radius:99px;overflow:hidden;margin:6px 0}
+.bar>i{display:block;height:100%;background:var(--acc)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--bdr)}
+.row:first-of-type{border-top:none}
+button.btn{background:var(--sub);color:var(--txt);border:1px solid var(--bdr);border-radius:7px;padding:6px 12px;cursor:pointer;font-size:12px;font-weight:600}
+button.btn:hover{border-color:var(--acc)}
+button.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button.btn.primary:hover{background:var(--acc2)}
+button.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input[type=text],input[type=number],select,textarea{width:100%;background:var(--sub);color:var(--txt);border:1px solid var(--bdr);border-radius:7px;padding:7px 9px;font:12px/1.4 ui-monospace,Consolas,monospace}
+label.fld{display:block;margin-bottom:10px}
+label.fld>span{display:block;font-size:11px;color:var(--mut);margin-bottom:4px;font-weight:600}
+.checks{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0}
+.checks label{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:6px;border:1px solid var(--bdr);background:var(--sub);cursor:pointer;font-size:12px}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}
+.toast{position:fixed;right:18px;bottom:18px;background:var(--surf);border:1px solid var(--bdr);padding:10px 14px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);display:none;max-width:420px;z-index:99}
+.toast.show{display:block}
+.toast.err{border-color:var(--bad);color:var(--bad)}
+pre{margin:6px 0 0;padding:10px;border-radius:7px;background:var(--sub);border:1px solid var(--bdr);overflow:auto;font-size:11px;max-height:220px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--bdr);vertical-align:top}
+th{color:var(--mut);font-weight:600;font-size:11px}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1>GPU MCP v2</h1>
+      <span id="verPill" class="pill acc">v2.0.0</span>
+      <span id="listenPill" class="pill">未绑定对端</span>
+      <span id="personaPill" class="pill ok">防指纹保护已开启</span>
+      <span id="schemaPill" class="pill ok">Compact 5 工具</span>
+    </div>
+    <div class="actions">
+      <button class="btn" id="btnRefresh">刷新</button>
+      <button class="btn" id="btnImportV1">导入旧版引擎路径</button>
+      <button class="btn" id="btnPrivacy">配置防火墙隔离</button>
+      <button class="btn danger" id="btnStopAll">停止所有编辑器</button>
+      <button class="btn" id="btnTheme">明/暗</button>
+    </div>
+  </header>
+
+  <nav id="tabs">
+    <button data-tab="overview" class="active">总览 &amp; 算力</button>
+    <button data-tab="peers">对端 &amp; 权限</button>
+    <button data-tab="workspaces">工作区 &amp; 放行目录</button>
+    <button data-tab="fingerprint">设备伪装 &amp; 防指纹</button>
+    <button data-tab="engines">底层引擎配置</button>
+    <button data-tab="jobs">任务记录</button>
+  </nav>
+
+  <!-- TAB: OVERVIEW -->
+  <section id="tab-overview" class="grid">
+    <div class="grid grid-3" id="metricCards"></div>
+    <div class="card">
+      <h2>6 大底层 GPU 引擎 + 跨平台内核沙箱 <span class="muted" id="privStatus"></span></h2>
+      <div class="grid grid-3" id="engineCards"></div>
+    </div>
+    <div class="card">
+      <h2>ComfyUI 工作流 <span class="muted" id="wfCount"></span></h2>
+      <div id="wfList" class="muted">加载中...</div>
+    </div>
+  </section>
+
+  <!-- TAB: PEERS -->
+  <section id="tab-peers" class="grid grid-2 hide">
+    <div class="card">
+      <h2>已授权对端（宿主机无需存项目代码，按对端隔离临时工作区）</h2>
+      <div id="peerList"></div>
+    </div>
+    <div class="card">
+      <h2>新增 / 编辑对端</h2>
+      <div class="actions" style="margin-bottom:10px">
+        <button class="btn" id="btnPresetWin11">填入 Win11 VM 预设 (10.203.73.2)</button>
+        <button class="btn" id="btnPresetTs">填入 Tailscale VPS 预设</button>
+      </div>
+      <label class="fld"><span>对端 ID</span><input type="text" id="peerId" placeholder="win11-vm"></label>
+      <label class="fld"><span>名称</span><input type="text" id="peerName" placeholder="Win11 Private VM"></label>
+      <div class="grid grid-2">
+        <label class="fld"><span>对端 IP (peer_ip)</span><input type="text" id="peerIp" placeholder="10.203.73.2"></label>
+        <label class="fld"><span>宿主机监听 IP (listen_ip)</span><input type="text" id="peerListen" placeholder="10.203.73.1"></label>
+      </div>
+      <label class="fld"><span>网络类型</span>
+        <select id="peerNet">
+          <option value="private_wg">private_wg（Win11 VM WireGuard / VMnet1 私网）</option>
+          <option value="tailscale">tailscale（Tailscale 100.64/10 节点校验）</option>
+        </select>
+      </label>
+      <div class="fld">
+        <span>允许该对端调用的引擎</span>
+        <div class="checks" id="peerModules"></div>
+      </div>
+      <div class="checks" style="margin-bottom:10px">
+        <label><input type="checkbox" id="peerEnabled" checked> 启用对端</label>
+        <label><input type="checkbox" id="peerScripts"> 允许内核沙箱 &amp; 引擎脚本 (Sandbox/Godot/Blender/UE)</label>
+      </div>
+      <label class="fld"><span>Bearer Token（留空自动生成 64 位随机十六进制）</span><input type="text" id="peerToken" placeholder="自动生成"></label>
+      <button class="btn primary" id="btnSavePeer">保存并立即生效监听</button>
+    </div>
+  </section>
+
+  <!-- TAB: WORKSPACES & APPROVED DIRS -->
+  <section id="tab-workspaces" class="grid hide">
+    <div class="grid grid-2">
+      <div class="card">
+        <h2>服务端显式放行目录（内核沙箱强隔离，允许传输与跑脚本）</h2>
+        <div id="dirList"></div>
+      </div>
+      <div class="card">
+        <h2>新增 / 编辑放行目录</h2>
+        <div class="grid grid-2">
+          <label class="fld"><span>目录 ID（作为 workspace_id 使用）</span><input type="text" id="dirId" placeholder="shared-work"></label>
+          <label class="fld"><span>名称</span><input type="text" id="dirName" placeholder="Shared Workspace"></label>
+        </div>
+        <label class="fld"><span>宿主机绝对路径（禁止系统目录、家目录和盘符根目录）</span><input type="text" id="dirPath" placeholder="E:\work\sandbox-dir"></label>
+        <div class="fld">
+          <span>允许访问的对端</span>
+          <div class="checks" id="dirPeers"></div>
+        </div>
+        <div class="checks" style="margin-bottom:10px">
+          <label><input type="checkbox" id="dirReadOnly"> 仅只读（允许下载与只读脚本，禁止写入/推送）</label>
+          <label><input type="checkbox" id="dirScripts" checked> 允许在该目录跑内核沙箱脚本</label>
+        </div>
+        <button class="btn primary" id="btnSaveDir">保存放行目录</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>
+        <span>服务端按需创建的临时工作区（零宿主机项目配置，闲置超过 <span id="ttlDays">14</span> 天自动清理）</span>
+        <button class="btn" id="btnPruneWs">清理闲置工作区</button>
+      </h2>
+      <table>
+        <thead><tr><th>所属对端</th><th>Workspace ID</th><th>文件数</th><th>占用空间</th><th>操作</th></tr></thead>
+        <tbody id="wsRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB: FINGERPRINT & SPOOFING -->
+  <section id="tab-fingerprint" class="card hide">
+    <h2>
+      <span>设备指纹保护与硬件伪装（客户端无法获取真实宿主机指纹）</span>
+      <div class="actions">
+        <button class="btn" id="btnRand5090">随机并伪装为 RTX 5090</button>
+        <button class="btn primary" id="btnRandPersona">一键随机全套指纹</button>
+      </div>
+    </h2>
+    <p class="muted" style="margin:0 0 12px">
+      宿主机真实显卡型号（含区域后缀如 5090 D）、GPU UUID、MachineGuid、Windows SID、CPU、MAC、主机名、用户名、路径、IP 与本地时区均自动收入内存脱敏库，并在 MCP 响应、日志、文件下载（含 PNG/JPEG/WebP/GLB 元数据剥离）与内核沙箱运行时全链路拦截或替换为下方伪装身份。
+    </p>
+    <div class="grid grid-3">
+      <label class="fld"><span>保护策略</span>
+        <select id="fpStrategy">
+          <option value="spoof">spoof — 伪装替换为下方设备信息（如 RTX 5090）</option>
+          <option value="redact">redact — 严格脱敏为 [hardware] / [redacted]</option>
+        </select>
+      </label>
+      <label class="fld"><span>GPU 快速预设（可选，填入后可继续自定义）</span>
+        <select id="fpGpuPreset"><option value="">-- 选择预设显卡 --</option></select>
+      </label>
+      <label class="fld"><span>CPU 快速预设（可选）</span>
+        <select id="fpCpuPreset"><option value="">-- 选择预设 CPU --</option></select>
+      </label>
+    </div>
+    <div class="grid grid-3">
+      <label class="fld"><span>伪装 GPU 型号</span><input type="text" id="fpGpuName" placeholder="NVIDIA GeForce RTX 5090"></label>
+      <label class="fld"><span>伪装显存 (MiB)</span><input type="number" id="fpGpuVram" min="1024" max="1048576"></label>
+      <label class="fld"><span>伪装驱动版本</span><input type="text" id="fpGpuDriver" placeholder="572.60"></label>
+      <label class="fld"><span>伪装 GPU UUID</span><input type="text" id="fpGpuUuid"></label>
+      <label class="fld"><span>伪装 PCI Bus ID</span><input type="text" id="fpPciBus" placeholder="00000000:01:00.0"></label>
+      <label class="fld"><span>伪装 CPU 型号</span><input type="text" id="fpCpuName"></label>
+      <label class="fld"><span>伪装 CPU 核数</span><input type="number" id="fpCpuCores" min="1" max="256"></label>
+      <label class="fld"><span>伪装内存 (GB)</span><input type="number" id="fpRamGb" min="4" max="4096"></label>
+      <label class="fld"><span>伪装主机名</span><input type="text" id="fpHostname"></label>
+      <label class="fld"><span>伪装用户名</span><input type="text" id="fpUsername"></label>
+      <label class="fld"><span>伪装 Machine ID</span><input type="text" id="fpMachineId"></label>
+      <label class="fld"><span>伪装 MAC 地址</span><input type="text" id="fpMac"></label>
+      <label class="fld"><span>伪装时区</span><input type="text" id="fpTz" placeholder="UTC"></label>
+      <label class="fld"><span>伪装区域语言</span><input type="text" id="fpLocale" placeholder="en_US.UTF-8"></label>
+    </div>
+    <div class="actions" style="margin-top:8px">
+      <button class="btn primary" id="btnSavePersona">保存自定义设备指纹（立即生效）</button>
+    </div>
+  </section>
+
+  <!-- TAB: ENGINES -->
+  <section id="tab-engines" class="card hide">
+    <h2>底层引擎二进制路径与并发策略</h2>
+    <div class="grid grid-2">
+      <label class="fld"><span>ComfyUI URL (仅限 127.0.0.1)</span><input type="text" id="eComfyUrl"></label>
+      <label class="fld"><span>ComfyUI 工作流目录（每行一个）</span><textarea id="eWfDirs" rows="2"></textarea></label>
+      <label class="fld"><span>UnrealEditor-LocalGpu.exe</span><input type="text" id="eUnreal"></label>
+      <label class="fld"><span>Godot-LocalGpu.exe</span><input type="text" id="eGodot"></label>
+      <label class="fld"><span>blender-local-gpu.exe</span><input type="text" id="eBlender"></label>
+      <label class="fld"><span>Unity-LocalGpu.exe</span><input type="text" id="eUnity"></label>
+      <label class="fld"><span>unity-cli-local-gpu.exe</span><input type="text" id="eUnityCli"></label>
+      <label class="fld"><span>VRoidStudio-LocalGpu.exe</span><input type="text" id="eVroid"></label>
+      <label class="fld"><span>内核沙箱 Python 路径（留空自动使用当前 Python，只读挂载）</span><input type="text" id="eSandboxPy" placeholder="自动检测"></label>
+      <label class="fld"><span>最大渲染并发数（留空按 RAM+VRAM 自动调度）</span><input type="number" id="eConc" min="1" max="32" placeholder="自动"></label>
+    </div>
+    <div class="checks" style="margin:10px 0 14px">
+      <label><input type="checkbox" id="eReqFw" checked> 强制校验 Windows 防火墙出站阻断 (推荐开启)</label>
+    </div>
+    <button class="btn primary" id="btnSaveEngines">保存引擎配置</button>
+  </section>
+
+  <!-- TAB: JOBS -->
+  <section id="tab-jobs" class="card hide">
+    <h2>最近任务 (40 条)</h2>
+    <table>
+      <thead><tr><th>ID</th><th>引擎 / 操作</th><th>工作区</th><th>状态</th><th>产物 / 错误</th><th>操作</th></tr></thead>
+      <tbody id="jobRows"></tbody>
+    </table>
+  </section>
+</div>
+<div id="toast" class="toast"></div>
+
+<script nonce="__ADMIN_TOKEN__">
+const TOKEN = '__ADMIN_TOKEN__';
+let STATE = null;
+let enginesDirty = false;
+let fpDirty = false;
+const $ = id => document.getElementById(id);
+
+function toast(msg, err=false){
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 4200);
+}
+
+async function api(path, body=null){
+  const opts = {method: body === null ? 'GET' : 'POST', headers: {'X-Admin-Token': TOKEN}};
+  if(body !== null){ opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+  const r = await fetch(path, opts);
+  const d = await r.json();
+  if(!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+
+function makeModuleChecks(containerId, selected){
+  const el = $(containerId);
+  el.innerHTML = '';
+  const sel = new Set(selected || STATE.all_modules);
+  for(const m of STATE.all_modules){
+    const lbl = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.value = m; cb.checked = sel.has(m);
+    lbl.append(cb, ' ', m);
+    el.append(lbl);
+  }
+}
+
+function readModuleChecks(containerId){
+  return [...$(containerId).querySelectorAll('input[type=checkbox]:checked')].map(c => c.value);
+}
+
+function esc(s){ const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+function fmtBytes(b){ if(b < 1024) return b + ' B'; if(b < 1048576) return (b/1024).toFixed(1) + ' KB'; return (b/1048576).toFixed(1) + ' MB'; }
+
+function render(){
+  if(!STATE) return;
+  $('verPill').textContent = 'v' + STATE.version;
+  const ls = STATE.listeners || [];
+  $('listenPill').textContent = ls.length ? ('监听: ' + ls.map(ip => ip + ':' + STATE.port).join(', ')) : '尚未配置监听对端';
+  $('listenPill').className = 'pill ' + (ls.length ? 'ok' : 'warn');
+  const cs = STATE.compact_schema || {};
+  $('schemaPill').textContent = `Compact ${cs.tool_count || 5} 工具 (~${cs.est_tokens || 750} tok 覆盖 7 引擎)`;
+  const dp = STATE.device_profile || {};
+  $('personaPill').textContent = dp.strategy === 'redact'
+    ? '防指纹: 严格脱敏模式'
+    : `伪装: ${dp.gpu_name || 'RTX 5090'} · ${dp.hostname || 'WS'} · ${dp.timezone || 'UTC'}`;
+  $('btnImportV1').classList.toggle('hide', !STATE.legacy_v1_available);
+  $('ttlDays').textContent = STATE.workspace_ttl_days || 14;
+
+  // Metrics
+  const m = STATE.metrics || {};
+  const ram = m.ram ? `${(m.ram.total_gb - m.ram.free_gb).toFixed(1)} / ${m.ram.total_gb.toFixed(1)} GB (可用 ${m.ram.free_gb.toFixed(1)} GB)` : 'N/A';
+  const ramPct = m.ram ? Math.min(100, Math.round((1 - m.ram.free_gb / m.ram.total_gb) * 100)) : 0;
+  const vram = m.vram ? `${(m.vram.used_mb/1024).toFixed(1)} / ${(m.vram.total_mb/1024).toFixed(1)} GB (可用 ${(m.vram.free_mb/1024).toFixed(1)} GB)` : '未检测到 NVML';
+  const vramPct = m.vram ? Math.min(100, Math.round((m.vram.used_mb / m.vram.total_mb) * 100)) : 0;
+  $('metricCards').innerHTML = `
+    <div class="card"><h2>宿主机内存 (RAM)</h2><div>${esc(ram)}</div><div class="bar"><i style="width:${ramPct}%"></i></div></div>
+    <div class="card"><h2>宿主机显存 (VRAM)</h2><div>${esc(vram)}</div><div class="bar"><i style="width:${vramPct}%"></i></div></div>
+    <div class="card"><h2>活跃算力实例</h2><div style="font-size:20px;font-weight:700">${m.in_use || 0} <span class="muted">/ 上限 ${m.maximum || '自动'}</span></div><div class="muted">${(m.active_engines||[]).join(', ') || '当前空闲'}</div></div>
+  `;
+
+  // Engines
+  const ps = STATE.privacy_setup || {};
+  $('privStatus').textContent = ps.message || '';
+  if(ps.status === 'running') setTimeout(refresh, 2000);
+  const ec = $('engineCards'); ec.innerHTML = '';
+  for(const [k, v] of Object.entries(STATE.engines_status || {})){
+    let badge = '';
+    if(k === 'comfyui') badge = v.online ? '<span class="pill ok">在线</span>' : '<span class="pill warn">离线</span>';
+    else if(k === 'sandbox') badge = v.installed ? `<span class="pill ok">内核隔离 (${esc(v.kernel_backend||'')})</span>` : '<span class="pill bad">无内核沙箱</span>';
+    else badge = !v.installed ? '<span class="pill">未配置路径</span>' : (v.network_isolated ? '<span class="pill ok">已隔离</span>' : '<span class="pill warn">未隔离</span>');
+    const div = document.createElement('div');
+    div.className = 'card';
+    div.innerHTML = `<h2>${esc(k)} ${badge}</h2><div class="muted">运行中: ${v.running || 0}${v.connected ? ' · MCP 已就绪' : ''}</div>`;
+    ec.append(div);
+  }
+
+  // Workflows
+  const wfs = STATE.workflows || [];
+  $('wfCount').textContent = `${wfs.length} 个`;
+  $('wfList').innerHTML = wfs.length
+    ? wfs.map(w => `<span class="pill ${w.available ? 'ok' : 'bad'}" style="margin:3px">${esc(w.name || w.id)}</span>`).join('')
+    : '暂无已导入或扫描到的 ComfyUI 工作流。';
+
+  // Peers
+  const peerEl = $('peerList'); peerEl.innerHTML = '';
+  for(const peer of STATE.peers || []){
+    const url = `http://${peer.listen_ip}:${STATE.port}/mcp`;
+    const snippet = JSON.stringify({
+      mcpServers: {
+        'gpu': {
+          type: 'http',
+          url: url,
+          headers: { Authorization: 'Bearer ' + peer.token }
+        }
+      }
+    }, null, 2);
+    const cliCmd = `python gpu_mcp_client.py --url ${url} --token ${peer.token}`;
+    const box = document.createElement('div');
+    box.className = 'row';
+    box.style.flexDirection = 'column'; box.style.alignItems = 'stretch';
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <div><strong>${esc(peer.name)}</strong> <span class="pill ${peer.enabled?'ok':'bad'}">${esc(peer.network_type)}</span> <span class="pill">脚本/沙箱:${peer.allow_scripts?'开':'关'}</span></div>
+        <div class="actions">
+          <button class="btn" data-edit-peer="${esc(peer.id)}">编辑</button>
+          <button class="btn" data-rot-peer="${esc(peer.id)}">轮换 Token</button>
+          <button class="btn danger" data-del-peer="${esc(peer.id)}">删除</button>
+        </div>
+      </div>
+      <div class="muted mono">${esc(peer.peer_ip)} → ${esc(peer.listen_ip)}:${STATE.port} · 引擎: ${(peer.allowed_modules||[]).join(', ')}</div>
+      <div class="muted mono">Stdio代理/同步: ${esc(cliCmd)}</div>
+      <pre>${esc(snippet)}</pre>`;
+    peerEl.append(box);
+  }
+  if(!(STATE.peers||[]).length) peerEl.innerHTML = '<div class="muted">尚未配置对端，点击右侧“填入 Win11 VM 预设”快速添加。</div>';
+
+  // Approved Dirs
+  const dirEl = $('dirList'); dirEl.innerHTML = '';
+  for(const d of STATE.allowed_dirs || []){
+    const box = document.createElement('div');
+    box.className = 'row';
+    box.innerHTML = `<div><strong>${esc(d.id)}</strong> <span class="pill ${d.read_only?'warn':'ok'}">${d.read_only?'只读':'读写'}</span> <span class="pill">脚本:${d.allow_scripts?'开':'关'}</span><div class="muted mono">${esc(d.path)}</div><div class="muted">授权对端: ${(d.allowed_peers||[]).map(esc).join(', ')}</div></div><button class="btn danger" data-del-dir="${esc(d.id)}">移除</button>`;
+    dirEl.append(box);
+  }
+  if(!(STATE.allowed_dirs||[]).length) dirEl.innerHTML = '<div class="muted">尚未配置显式放行目录（默认仍可使用按需创建的对端临时工作区）。</div>';
+  const dpEl = $('dirPeers');
+  const prevChecked = new Set([...dpEl.querySelectorAll('input[type=checkbox]:checked')].map(c => c.value));
+  dpEl.innerHTML = '';
+  for(const peer of STATE.peers || []){
+    const lbl = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.value = peer.id; cb.checked = prevChecked.size ? prevChecked.has(peer.id) : true;
+    lbl.append(cb, ' ', peer.id);
+    dpEl.append(lbl);
+  }
+
+  // Workspaces
+  const wsBody = $('wsRows'); wsBody.innerHTML = '';
+  for(const w of STATE.workspaces || []){
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td><span class="pill">${esc(w.peer_id)}</span></td><td class="mono">${esc(w.workspace_id)}</td><td>${w.files}</td><td>${fmtBytes(w.bytes)}</td><td><button class="btn danger" data-del-ws="${esc(w.peer_id)}/${esc(w.workspace_id)}">删除缓存</button></td>`;
+    wsBody.append(tr);
+  }
+  if(!(STATE.workspaces||[]).length) wsBody.innerHTML = '<tr><td colspan="5" class="muted">当前无临时工作区缓存（客户端首次同步或调用引擎时自动创建）。</td></tr>';
+
+  // Device persona inputs
+  const presets = STATE.device_presets || {};
+  if($('fpGpuPreset').options.length <= 1 && (presets.gpus || []).length){
+    for(const g of presets.gpus){
+      const opt = document.createElement('option');
+      opt.value = g.name; opt.textContent = `${g.name} (${Math.round(g.vram_mb/1024)} GB)`;
+      $('fpGpuPreset').append(opt);
+    }
+  }
+  if($('fpCpuPreset').options.length <= 1 && (presets.cpus || []).length){
+    for(const c of presets.cpus){
+      const opt = document.createElement('option');
+      opt.value = c.name; opt.textContent = `${c.name} (${c.cores}C / ${c.ram_gb}G)`;
+      $('fpCpuPreset').append(opt);
+    }
+  }
+  if(!fpDirty && dp && dp.gpu_name){
+    $('fpStrategy').value = dp.strategy || 'spoof';
+    $('fpGpuName').value = dp.gpu_name || '';
+    $('fpGpuVram').value = dp.gpu_vram_mb || 32768;
+    $('fpGpuDriver').value = dp.gpu_driver || '';
+    $('fpGpuUuid').value = dp.gpu_uuid || '';
+    $('fpPciBus').value = dp.pci_bus_id || '';
+    $('fpCpuName').value = dp.cpu_name || '';
+    $('fpCpuCores').value = dp.cpu_cores || 16;
+    $('fpRamGb').value = dp.ram_gb || 64;
+    $('fpHostname').value = dp.hostname || '';
+    $('fpUsername').value = dp.username || '';
+    $('fpMachineId').value = dp.machine_id || '';
+    $('fpMac').value = dp.mac_address || '';
+    $('fpTz').value = dp.timezone || 'UTC';
+    $('fpLocale').value = dp.locale || 'en_US.UTF-8';
+  }
+
+  // Engine inputs (do not overwrite while admin is actively editing)
+  if(!enginesDirty){
+    const ecg = STATE.engines_config || {};
+    $('eComfyUrl').value = ecg.comfy_url || 'http://127.0.0.1:8188';
+    $('eWfDirs').value = (ecg.workflow_dirs || []).join('\n');
+    $('eUnreal').value = ecg.unreal_executable || '';
+    $('eGodot').value = ecg.godot_executable || '';
+    $('eBlender').value = ecg.blender_executable || '';
+    $('eUnity').value = ecg.unity_executable || '';
+    $('eUnityCli').value = ecg.unity_cli_executable || '';
+    $('eVroid').value = ecg.vroid_executable || '';
+    $('eSandboxPy').value = ecg.sandbox_python || '';
+    $('eConc').value = ecg.render_concurrency ?? '';
+    $('eReqFw').checked = ecg.require_firewall !== false;
+  }
+
+  // Jobs
+  const tb = $('jobRows'); tb.innerHTML = '';
+  for(const j of STATE.jobs || []){
+    const tr = document.createElement('tr');
+    const stCls = j.status === 'succeeded' ? 'ok' : (j.status === 'failed' ? 'bad' : 'warn');
+    const detail = j.error ? esc(j.error) : ((j.artifacts||[]).map(a => `${esc(a.filename)} (${esc(String(a.artifact_id||'').slice(0,8))})`).join(', ') || '—');
+    const canCancel = j.status === 'queued' || j.status === 'running';
+    tr.innerHTML = `<td class="mono">${esc(j.id.slice(0,8))}</td><td>${esc(j.engine)} / ${esc(j.operation)}</td><td>${esc(j.project_id||'-')}</td><td><span class="pill ${stCls}">${esc(j.status)}</span></td><td>${detail}</td><td>${canCancel ? `<button class="btn danger" data-cancel-job="${esc(j.id)}">取消</button>` : ''}</td>`;
+    tb.append(tr);
+  }
+}
+
+async function refresh(){
+  try{
+    STATE = await api('/api/state');
+    if(!$('peerModules').children.length) makeModuleChecks('peerModules', STATE.all_modules);
+    render();
+  }catch(e){ toast(e.message, true); }
+}
+
+$('tabs').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-tab]');
+  if(!btn) return;
+  for(const b of $('tabs').children) b.classList.toggle('active', b === btn);
+  for(const sec of document.querySelectorAll('section[id^="tab-"]')) sec.classList.toggle('hide', sec.id !== 'tab-' + btn.dataset.tab);
+});
+
+$('btnRefresh').onclick = refresh;
+$('btnTheme').onclick = () => {
+  document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+};
+$('btnImportV1').onclick = async () => {
+  try{ const r = await api('/api/import-v1', {}); enginesDirty = false; STATE = r.state; render(); toast('已从旧版只读导入底层引擎路径与 ComfyUI 配置'); }
+  catch(e){ toast(e.message, true); }
+};
+$('btnPrivacy').onclick = async () => {
+  try{ const r = await api('/api/privacy/setup', {}); toast(r.message || '已触发防火墙隔离配置'); setTimeout(refresh, 3000); }
+  catch(e){ toast(e.message, true); }
+};
+$('btnStopAll').onclick = async () => {
+  try{ const r = await api('/api/editors/stop-all', {}); STATE = r.state; render(); toast('已停止所有托管编辑器'); }
+  catch(e){ toast(e.message, true); }
+};
+$('btnPruneWs').onclick = async () => {
+  try{ const r = await api('/api/workspaces/prune', {}); STATE = r.state; render(); toast(`已清理 ${r.removed} 个闲置工作区`); }
+  catch(e){ toast(e.message, true); }
+};
+
+$('btnPresetWin11').onclick = () => {
+  $('peerId').value = 'win11-vm'; $('peerName').value = 'Win11 Private VM';
+  $('peerIp').value = '10.203.73.2'; $('peerListen').value = '10.203.73.1';
+  $('peerNet').value = 'private_wg'; $('peerToken').value = '';
+  $('peerScripts').checked = true;
+  makeModuleChecks('peerModules', STATE.all_modules);
+};
+$('btnPresetTs').onclick = () => {
+  const ts = STATE.tailscale || {};
+  $('peerId').value = 'vps-tailscale'; $('peerName').value = 'Linux VPS (Tailscale)';
+  $('peerIp').value = (ts.peers && ts.peers[0]) || ''; $('peerListen').value = ts.own || '';
+  $('peerNet').value = 'tailscale'; $('peerToken').value = '';
+  $('peerScripts').checked = true;
+  makeModuleChecks('peerModules', STATE.all_modules);
+};
+$('btnSavePeer').onclick = async () => {
+  try{
+    const payload = {
+      id: $('peerId').value.trim(), name: $('peerName').value.trim(),
+      peer_ip: $('peerIp').value.trim(), listen_ip: $('peerListen').value.trim(),
+      network_type: $('peerNet').value, allowed_modules: readModuleChecks('peerModules'),
+      allow_scripts: $('peerScripts').checked,
+      token: $('peerToken').value.trim(), enabled: $('peerEnabled').checked,
+    };
+    const r = await api('/api/peers/save', payload);
+    STATE = r.state; render(); toast('对端已保存并更新监听');
+  }catch(e){ toast(e.message, true); }
+};
+
+$('btnSaveDir').onclick = async () => {
+  try{
+    const payload = {
+      id: $('dirId').value.trim(), name: $('dirName').value.trim(),
+      path: $('dirPath').value.trim(),
+      allowed_peers: readModuleChecks('dirPeers'),
+      read_only: $('dirReadOnly').checked,
+      allow_scripts: $('dirScripts').checked,
+      enabled: true,
+    };
+    const r = await api('/api/allowed-dirs/save', payload);
+    STATE = r.state; render(); toast('服务端放行目录已保存（受内核沙箱严格隔离）');
+  }catch(e){ toast(e.message, true); }
+};
+
+$('tab-fingerprint').addEventListener('input', () => { fpDirty = true; });
+$('tab-fingerprint').addEventListener('change', () => { fpDirty = true; });
+$('fpGpuPreset').addEventListener('change', () => {
+  const g = ((STATE && STATE.device_presets && STATE.device_presets.gpus) || []).find(x => x.name === $('fpGpuPreset').value);
+  if(!g) return;
+  $('fpGpuName').value = g.name;
+  $('fpGpuVram').value = g.vram_mb;
+  $('fpGpuDriver').value = g.driver;
+  fpDirty = true;
+});
+$('fpCpuPreset').addEventListener('change', () => {
+  const c = ((STATE && STATE.device_presets && STATE.device_presets.cpus) || []).find(x => x.name === $('fpCpuPreset').value);
+  if(!c) return;
+  $('fpCpuName').value = c.name;
+  $('fpCpuCores').value = c.cores;
+  $('fpRamGb').value = c.ram_gb;
+  fpDirty = true;
+});
+$('btnRandPersona').onclick = async () => {
+  try{
+    const r = await api('/api/device-profile/randomize', {strategy: $('fpStrategy').value});
+    fpDirty = false; STATE = r.state; render();
+    toast('已随机生成并启用全新伪装设备指纹: ' + (r.device_profile.gpu_name || ''));
+  }catch(e){ toast(e.message, true); }
+};
+$('btnRand5090').onclick = async () => {
+  try{
+    const r = await api('/api/device-profile/randomize', {gpu_name: 'NVIDIA GeForce RTX 5090', strategy: 'spoof'});
+    fpDirty = false; STATE = r.state; render();
+    toast('已随机生成指纹并伪装为 NVIDIA GeForce RTX 5090');
+  }catch(e){ toast(e.message, true); }
+};
+$('btnSavePersona').onclick = async () => {
+  try{
+    const payload = {
+      mode: 'custom',
+      strategy: $('fpStrategy').value,
+      gpu_name: $('fpGpuName').value.trim(),
+      gpu_vram_mb: parseInt($('fpGpuVram').value, 10),
+      gpu_driver: $('fpGpuDriver').value.trim(),
+      gpu_uuid: $('fpGpuUuid').value.trim(),
+      pci_bus_id: $('fpPciBus').value.trim(),
+      cpu_name: $('fpCpuName').value.trim(),
+      cpu_cores: parseInt($('fpCpuCores').value, 10),
+      ram_gb: parseInt($('fpRamGb').value, 10),
+      hostname: $('fpHostname').value.trim(),
+      username: $('fpUsername').value.trim(),
+      machine_id: $('fpMachineId').value.trim(),
+      mac_address: $('fpMac').value.trim(),
+      timezone: $('fpTz').value.trim(),
+      locale: $('fpLocale').value.trim(),
+    };
+    const r = await api('/api/device-profile/save', payload);
+    fpDirty = false; STATE = r.state; render();
+    toast('自定义设备指纹已保存并立即生效');
+  }catch(e){ toast(e.message, true); }
+};
+
+$('tab-engines').addEventListener('input', () => { enginesDirty = true; });
+$('tab-engines').addEventListener('change', () => { enginesDirty = true; });
+$('btnSaveEngines').onclick = async () => {
+  try{
+    const concRaw = $('eConc').value.trim();
+    const payload = {
+      comfy_url: $('eComfyUrl').value.trim(),
+      workflow_dirs: $('eWfDirs').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+      unreal_executable: $('eUnreal').value.trim(),
+      godot_executable: $('eGodot').value.trim(),
+      blender_executable: $('eBlender').value.trim(),
+      unity_executable: $('eUnity').value.trim(),
+      unity_cli_executable: $('eUnityCli').value.trim(),
+      vroid_executable: $('eVroid').value.trim(),
+      sandbox_python: $('eSandboxPy').value.trim(),
+      render_concurrency: concRaw ? parseInt(concRaw, 10) : null,
+      require_firewall: $('eReqFw').checked,
+    };
+    const r = await api('/api/engines/save', payload);
+    enginesDirty = false;
+    STATE = r.state; render(); toast('底层引擎配置已保存');
+  }catch(e){ toast(e.message, true); }
+};
+
+document.body.addEventListener('click', async e => {
+  const epr = e.target.closest('[data-edit-peer]');
+  if(epr){
+    const p = STATE.peers.find(x => x.id === epr.dataset.editPeer);
+    if(!p) return;
+    $('peerId').value = p.id; $('peerName').value = p.name; $('peerIp').value = p.peer_ip; $('peerListen').value = p.listen_ip;
+    $('peerNet').value = p.network_type; $('peerToken').value = p.token;
+    $('peerEnabled').checked = p.enabled; $('peerScripts').checked = !!p.allow_scripts;
+    makeModuleChecks('peerModules', p.allowed_modules);
+    return;
+  }
+  const dd = e.target.closest('[data-del-dir]');
+  if(dd){ try{ const r = await api('/api/allowed-dirs/delete', {id: dd.dataset.delDir}); STATE = r.state; render(); toast('已移除放行目录并清理沙箱授权'); }catch(err){ toast(err.message, true); } return; }
+  const rp = e.target.closest('[data-rot-peer]');
+  if(rp){ try{ const r = await api('/api/peers/rotate-token', {id: rp.dataset.rotPeer}); STATE = r.state; render(); toast('Token 已轮换'); }catch(err){ toast(err.message, true); } return; }
+  const dpr = e.target.closest('[data-del-peer]');
+  if(dpr){ try{ const r = await api('/api/peers/delete', {id: dpr.dataset.delPeer}); STATE = r.state; render(); toast('已删除对端'); }catch(err){ toast(err.message, true); } return; }
+  const dws = e.target.closest('[data-del-ws]');
+  if(dws){
+    const [peer_id, workspace_id] = dws.dataset.delWs.split('/', 2);
+    try{ const r = await api('/api/workspaces/delete', {peer_id, workspace_id}); STATE = r.state; render(); toast('已删除工作区缓存'); }
+    catch(err){ toast(err.message, true); }
+    return;
+  }
+  const cj = e.target.closest('[data-cancel-job]');
+  if(cj){ try{ const r = await api('/api/jobs/cancel', {job_id: cj.dataset.cancelJob}); STATE = r.state; render(); toast('已请求取消任务'); }catch(err){ toast(err.message, true); } return; }
+});
+
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

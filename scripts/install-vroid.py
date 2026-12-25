@@ -54,20 +54,27 @@ def install(studio, root, cache):
                 'dev_tools': False, 'debug_artifacts': False, 'max_batch_ops': 12,
                 'msaa_samples': 4, 'render_scale': 1, 'aniso_filtering': True}
     (config_file.parent/'com.kokokoshka.vroidstudiomcp.servers.json').write_text(json.dumps(settings, indent=2), encoding='utf-8')
-    bridge_config = root/'config.json'; config = json.loads(bridge_config.read_text(encoding='utf-8-sig'))
-    backup = root/'config.before-vroid.local.json'
-    if not backup.exists(): shutil.copy2(bridge_config, backup)
-    config.setdefault('native', {})['vroid_executable'] = str(target/'VRoidStudio-LocalGpu.exe')
-    config['auto_setup_privacy'] = True
-    temp = bridge_config.with_suffix('.tmp'); temp.write_text(json.dumps(config, indent=2), encoding='utf-8'); temp.replace(bridge_config)
+    import sys
+    repo_root = pathlib.Path(__file__).resolve().parents[1]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from gpu_mcp.config import ConfigStore
+
+    bridge_config = root / 'config.json'
+    if bridge_config.is_file():
+        backup = root / 'config.before-vroid.local.json'
+        if not backup.exists():
+            shutil.copy2(bridge_config, backup)
+    store = ConfigStore(bridge_config)
+    store.update_engines({'vroid_executable': str(target / 'VRoidStudio-LocalGpu.exe')})
     return {'installed': True, 'upstream': 'brainrom/vroid-studio-mcp 1.0.0',
-            'next': 'Restart the idle bridge. Its automatic network setup includes the managed VRoid executable. Reload the VPS MCP plugin.'}
+            'next': 'Run scripts/Setup-Privacy.ps1 as administrator (or click Setup Privacy in GPU MCP v2 Web UI).'}
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--studio', type=pathlib.Path, required=True)
-    parser.add_argument('--data-dir', type=pathlib.Path, default=pathlib.Path(os.environ.get('LOCALAPPDATA', ''))/'LocalGpuBridge')
-    parser.add_argument('--download-cache', type=pathlib.Path, default=pathlib.Path.home()/'.cache/orca-tools/vroid')
+    parser.add_argument('--data-dir', type=pathlib.Path, default=pathlib.Path(os.environ.get('LOCALAPPDATA', '')) / 'GpuMcp')
+    parser.add_argument('--download-cache', type=pathlib.Path, default=pathlib.Path.home() / '.cache/orca-tools/vroid')
     args = parser.parse_args()
     print(json.dumps(install(args.studio, args.data_dir, args.download_cache)))

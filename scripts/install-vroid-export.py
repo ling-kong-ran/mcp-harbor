@@ -16,7 +16,7 @@ def patch_source(source):
     project = source/'plugin/VroidStudioMcp'
     if (project/'Commands/Handlers/ExportHandlers.cs').exists():
         raise ValueError('Pinned upstream source does not match export patch: already patched')
-    shutil.copy2(ROOT/'services/local-gpu-bridge/vroid-export/ExportHandlers.cs', project/'Commands/Handlers/ExportHandlers.cs')
+    shutil.copy2(ROOT/'scripts/vroid-export/ExportHandlers.cs', project/'Commands/Handlers/ExportHandlers.cs')
     replace_once(project/'Commands/CommandDispatcher.cs', '"save", "categories"', '"export_vrm", "save", "categories"')
     replace_once(project/'Commands/CommandDispatcher.cs', '["save"] = SessionHandlers.Save,',
                  '["save"] = SessionHandlers.Save,\n        ["export_vrm"] = ExportHandlers.Export,')
@@ -68,7 +68,7 @@ def require_stopped(game):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--data-dir', type=pathlib.Path, default=pathlib.Path(os.environ.get('LOCALAPPDATA', ''))/'LocalGpuBridge')
+    parser.add_argument('--data-dir', type=pathlib.Path, default=pathlib.Path(os.environ.get('LOCALAPPDATA', ''))/'GpuMcp')
     parser.add_argument('--source-archive', type=pathlib.Path)
     parser.add_argument('--build-only', type=pathlib.Path, metavar='OUTPUT_DLL', help='Build without changing the installed plugin.')
     args = parser.parse_args()
