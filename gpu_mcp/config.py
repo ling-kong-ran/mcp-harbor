@@ -25,13 +25,6 @@ def default_config_path():
     return default_base_dir() / 'config.json'
 
 
-def legacy_v1_config_path():
-    if os.name == 'nt':
-        local = pathlib.Path(os.environ.get('LOCALAPPDATA') or (pathlib.Path.home() / 'AppData/Local'))
-        return local / 'LocalGpuBridge/config.json'
-    return pathlib.Path.home() / '.local/share/local-gpu-bridge/config.json'
-
-
 def atomic_write_json(path, payload):
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,35 +100,6 @@ def default_config(data_dir=None):
             'auto_setup_privacy': True,
         },
     }
-
-
-def import_from_v1(v1_path=None):
-    """Read-only migration helper: imports ONLY underlying engine binaries & ComfyUI settings.
-
-    Does NOT import any host project directories or Git/Tripo settings.
-    """
-    src = pathlib.Path(v1_path) if v1_path else legacy_v1_config_path()
-    if not src.is_file():
-        raise FileNotFoundError(f'Legacy v1 config not found: {src}')
-    old = json.loads(src.read_text(encoding='utf-8-sig'))
-    cfg = default_config()
-    old_native = old.get('native') or {}
-
-    eng = cfg['engines']
-    eng['comfy_url'] = old.get('comfy_url') or 'http://127.0.0.1:8188'
-    if isinstance(old.get('comfy_startup'), dict):
-        eng['comfy_startup'] = copy.deepcopy(old['comfy_startup'])
-    eng['workflow_dirs'] = list(old.get('workflow_dirs') or [])
-    for key in (
-        'godot_executable', 'blender_executable', 'unity_executable',
-        'unity_cli_executable', 'unreal_executable',
-        'vroid_executable', 'render_concurrency',
-    ):
-        if key in old_native and old_native[key] not in (None, ''):
-            eng[key] = old_native[key]
-
-    _normalize_engines(eng)
-    return cfg
 
 
 def validate_modules(modules):

@@ -12,7 +12,7 @@ import time
 import webbrowser
 
 from gpu_mcp import ALL_MODULES, __version__
-from gpu_mcp.config import ConfigStore, InstanceLock, default_config_path, import_from_v1
+from gpu_mcp.config import ConfigStore, InstanceLock, default_config_path
 from gpu_mcp.runtime import GpuMcpRuntime
 from gpu_mcp.server import GpuMcpServer
 
@@ -66,17 +66,6 @@ def _cmd_serve(args):
         server.stop()
         runtime.shutdown()
         lock.release()
-
-
-def _cmd_import_v1(args):
-    cfg_path = pathlib.Path(args.config) if args.config else default_config_path()
-    imported = import_from_v1(args.v1_config or None)
-    store = ConfigStore(cfg_path)
-    with store.lock:
-        store.data['engines'].update(imported['engines'])
-        store.save()
-    configured = [k for k, v in store.data['engines'].items() if k.endswith('_executable') and v]
-    print(f'Imported {len(configured)} engine path(s) & ComfyUI settings into {cfg_path} (no host projects imported)')
 
 
 def _cmd_add_peer(args):
@@ -188,9 +177,6 @@ def main():
     parser.add_argument('--no-open', action='store_true', help='Do not open Admin UI in browser on startup')
     sub = parser.add_subparsers(dest='command')
 
-    p_imp = sub.add_parser('import-v1', help='Import engine paths & projects (read-only) from legacy LocalGpuBridge/config.json')
-    p_imp.add_argument('--v1-config', default=None)
-
     p_peer = sub.add_parser('add-peer', help='Add or update an authorized peer (Win11 VM or Tailscale VPS)')
     p_peer.add_argument('--id', required=True)
     p_peer.add_argument('--name', default=None)
@@ -205,9 +191,7 @@ def main():
     sub.add_parser('uninstall-autostart', help='Remove OS login autostart entry')
 
     args = parser.parse_args()
-    if args.command == 'import-v1':
-        _cmd_import_v1(args)
-    elif args.command == 'add-peer':
+    if args.command == 'add-peer':
         _cmd_add_peer(args)
     elif args.command == 'install-autostart':
         _cmd_install_autostart(args)

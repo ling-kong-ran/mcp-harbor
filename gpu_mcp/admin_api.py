@@ -15,7 +15,6 @@ import sys
 import threading
 
 from gpu_mcp import ALL_MODULES, __version__
-from gpu_mcp.config import import_from_v1, legacy_v1_config_path
 from gpu_mcp.fingerprint import CPU_PRESETS, GPU_PRESETS, LOCALE_PRESETS, TIMEZONE_PRESETS
 from gpu_mcp.sandbox import cleanup_workspace_sandbox
 from gpu_mcp.tools import build_tools
@@ -216,7 +215,6 @@ def make_admin_handler(runtime, server, session_token):
                 'workspace_ttl_days': cfg.get('workspace_ttl_days', 14),
                 'listeners': sorted(server.remote_servers.keys()),
                 'tailscale': {'own': ts_own, 'peers': sorted(ts_peers)},
-                'legacy_v1_available': legacy_v1_config_path().is_file(),
                 'metrics': runtime.scheduler.local_metrics(),
                 'engines_status': runtime.engines_status(admin=True),
                 'engines_config': cfg.get('engines', {}),
@@ -381,14 +379,6 @@ def make_admin_handler(runtime, server, session_token):
 
                 if self.path == '/api/jobs/cancel':
                     runtime.jobs.cancel(body['job_id'], admin=True)
-                    return self._send(200, {'state': self._snapshot()})
-
-                if self.path == '/api/import-v1':
-                    imported = import_from_v1(body.get('path') or None)
-                    runtime.config_store.update_engines(imported['engines'])
-                    runtime.sync_fingerprint_protection()
-                    runtime.guard.invalidate()
-                    runtime.ensure_default_privacy()
                     return self._send(200, {'state': self._snapshot()})
 
                 return self._send(404, {'error': 'Unknown admin endpoint.'})

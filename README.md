@@ -34,9 +34,6 @@
 ### 1. 宿主机（Windows / Linux / macOS）
 
 ```powershell
-# 可选：从旧版 LocalGpuBridge/config.json 只读导入底层引擎路径与 ComfyUI 设置（不导入宿主机项目）
-python app.py import-v1
-
 # 添加对端（例如 Win11 隔离虚拟机 WireGuard 10.203.73.1 <-> 10.203.73.2）
 python app.py add-peer --id win11-vm --peer-ip 10.203.73.2 --listen-ip 10.203.73.1 --type private_wg --allow-scripts
 

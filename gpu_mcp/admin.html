@@ -74,7 +74,6 @@ th{color:var(--mut);font-weight:600;font-size:11px}
     </div>
     <div class="actions">
       <button class="btn" id="btnRefresh">刷新</button>
-      <button class="btn" id="btnImportV1">导入旧版引擎路径</button>
       <button class="btn" id="btnPrivacy">配置防火墙隔离</button>
       <button class="btn danger" id="btnStopAll">停止所有编辑器</button>
       <button class="btn" id="btnTheme">明/暗</button>
@@ -318,7 +317,6 @@ function render(){
   $('personaPill').textContent = dp.strategy === 'redact'
     ? '防指纹: 严格脱敏模式'
     : `伪装: ${dp.gpu_name || 'RTX 5090'} · ${dp.hostname || 'WS'} · ${dp.timezone || 'UTC'}`;
-  $('btnImportV1').classList.toggle('hide', !STATE.legacy_v1_available);
   $('ttlDays').textContent = STATE.workspace_ttl_days || 14;
 
   // Metrics
@@ -514,10 +512,6 @@ $('tabs').addEventListener('click', e => {
 $('btnRefresh').onclick = refresh;
 $('btnTheme').onclick = () => {
   document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-};
-$('btnImportV1').onclick = async () => {
-  try{ const r = await api('/api/import-v1', {}); enginesDirty = false; STATE = r.state; render(); toast('已从旧版只读导入底层引擎路径与 ComfyUI 配置'); }
-  catch(e){ toast(e.message, true); }
 };
 $('btnPrivacy').onclick = async () => {
   try{ const r = await api('/api/privacy/setup', {}); toast(r.message || '已触发防火墙隔离配置'); setTimeout(refresh, 3000); }
