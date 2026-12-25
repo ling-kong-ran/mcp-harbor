@@ -10,10 +10,18 @@
 *{box-sizing:border-box}
 body{margin:0;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt)}
 .wrap{max-width:1180px;margin:0 auto;padding:18px 20px 48px}
-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--bdr)}
-.brand{display:flex;align-items:center;gap:10px}
-.brand h1{margin:0;font-size:17px;font-weight:700}
-.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--bdr);background:var(--sub);color:var(--mut)}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--bdr)}
+.brand{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.brand h1{margin:0;font-size:17px;font-weight:700;white-space:nowrap}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--bdr);background:var(--sub);color:var(--mut);white-space:nowrap}
+.pill.btn-pill{cursor:pointer}
+.pill.btn-pill:hover{border-color:var(--acc)}
+.dir-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.dir-bar input[type=text]{flex:1 1 280px;min-width:220px}
+.dir-bar select{width:auto;min-width:175px}
+details.adv{margin-top:10px;border:1px dashed var(--bdr);border-radius:8px;padding:8px 12px;background:var(--sub)}
+details.adv>summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--mut);user-select:none}
+details.adv[open]>summary{margin-bottom:10px;color:var(--txt)}
 .pill.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
 .pill.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
 .pill.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent)}
@@ -134,28 +142,33 @@ th{color:var(--mut);font-weight:600;font-size:11px}
 
   <!-- TAB: WORKSPACES & APPROVED DIRS -->
   <section id="tab-workspaces" class="grid hide">
-    <div class="grid grid-2">
-      <div class="card">
-        <h2>服务端显式放行目录（内核沙箱强隔离，允许传输与跑脚本）</h2>
-        <div id="dirList"></div>
+    <div class="card">
+      <h2>
+        <span>服务端放行目录 <span class="muted" style="font-weight:400">（内核沙箱强隔离，选好文件夹即可一键放行传输与跑脚本）</span></span>
+      </h2>
+      <div class="dir-bar">
+        <input type="text" id="dirPath" placeholder="点击「选择目录」从文件管理器选取，或直接粘贴宿主机路径（如 E:\work\assets）">
+        <button class="btn" id="btnPickDir" type="button">📁 选择目录</button>
+        <select id="dirMode" title="访问权限模式">
+          <option value="rw_script">读写 + 沙箱脚本</option>
+          <option value="rw_only">仅读写文件（禁脚本）</option>
+          <option value="ro_script">只读 + 只读脚本</option>
+          <option value="ro_only">纯只读（仅下载）</option>
+        </select>
+        <button class="btn primary" id="btnSaveDir" type="button">+ 放行目录</button>
+        <button class="btn hide" id="btnCancelDirEdit" type="button">取消编辑</button>
       </div>
-      <div class="card">
-        <h2>新增 / 编辑放行目录</h2>
+      <details class="adv" id="dirAdv">
+        <summary>高级选项（自定义 workspace_id / 指定授权对端，默认自动生成并授权全部对端）</summary>
         <div class="grid grid-2">
-          <label class="fld"><span>目录 ID（作为 workspace_id 使用）</span><input type="text" id="dirId" placeholder="shared-work"></label>
-          <label class="fld"><span>名称</span><input type="text" id="dirName" placeholder="Shared Workspace"></label>
+          <label class="fld" style="margin-bottom:0"><span>目录 ID（留空自动根据文件夹名生成）</span><input type="text" id="dirId" placeholder="自动生成"></label>
+          <div class="fld" style="margin-bottom:0">
+            <span>允许访问的对端</span>
+            <div class="checks" id="dirPeers"></div>
+          </div>
         </div>
-        <label class="fld"><span>宿主机绝对路径（禁止系统目录、家目录和盘符根目录）</span><input type="text" id="dirPath" placeholder="E:\work\sandbox-dir"></label>
-        <div class="fld">
-          <span>允许访问的对端</span>
-          <div class="checks" id="dirPeers"></div>
-        </div>
-        <div class="checks" style="margin-bottom:10px">
-          <label><input type="checkbox" id="dirReadOnly"> 仅只读（允许下载与只读脚本，禁止写入/推送）</label>
-          <label><input type="checkbox" id="dirScripts" checked> 允许在该目录跑内核沙箱脚本</label>
-        </div>
-        <button class="btn primary" id="btnSaveDir">保存放行目录</button>
-      </div>
+      </details>
+      <div id="dirList" style="margin-top:12px"></div>
     </div>
     <div class="card">
       <h2>
@@ -221,7 +234,7 @@ th{color:var(--mut);font-weight:600;font-size:11px}
     <h2>底层引擎二进制路径与并发策略</h2>
     <div class="grid grid-2">
       <label class="fld"><span>ComfyUI URL (仅限 127.0.0.1)</span><input type="text" id="eComfyUrl"></label>
-      <label class="fld"><span>ComfyUI 工作流目录（每行一个）</span><textarea id="eWfDirs" rows="2"></textarea></label>
+      <label class="fld"><span>ComfyUI 工作流目录（每行一个） <button class="btn" id="btnPickWfDir" type="button" style="padding:2px 8px;margin-left:6px;font-size:11px">📁 选目录追加</button></span><textarea id="eWfDirs" rows="2"></textarea></label>
       <label class="fld"><span>UnrealEditor-LocalGpu.exe</span><input type="text" id="eUnreal"></label>
       <label class="fld"><span>Godot-LocalGpu.exe</span><input type="text" id="eGodot"></label>
       <label class="fld"><span>blender-local-gpu.exe</span><input type="text" id="eBlender"></label>
@@ -253,6 +266,7 @@ const TOKEN = '__ADMIN_TOKEN__';
 let STATE = null;
 let enginesDirty = false;
 let fpDirty = false;
+let editingDirId = null;
 const $ = id => document.getElementById(id);
 
 function toast(msg, err=false){
@@ -380,17 +394,33 @@ function render(){
   for(const d of STATE.allowed_dirs || []){
     const box = document.createElement('div');
     box.className = 'row';
-    box.innerHTML = `<div><strong>${esc(d.id)}</strong> <span class="pill ${d.read_only?'warn':'ok'}">${d.read_only?'只读':'读写'}</span> <span class="pill">脚本:${d.allow_scripts?'开':'关'}</span><div class="muted mono">${esc(d.path)}</div><div class="muted">授权对端: ${(d.allowed_peers||[]).map(esc).join(', ')}</div></div><button class="btn danger" data-del-dir="${esc(d.id)}">移除</button>`;
+    box.innerHTML = `
+      <div style="min-width:0;flex:1">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <strong>${esc(d.name || d.id)}</strong>
+          <span class="pill acc mono">${esc(d.id)}</span>
+          <span class="pill btn-pill ${d.read_only?'warn':'ok'}" data-toggle-ro="${esc(d.id)}" title="点击切换读写/只读">${d.read_only?'只读':'读写'}</span>
+          <span class="pill btn-pill ${d.allow_scripts?'ok':''}" data-toggle-sc="${esc(d.id)}" title="点击开关沙箱脚本">脚本:${d.allow_scripts?'开':'关'}</span>
+          <span class="muted">对端: ${(d.allowed_peers||[]).map(esc).join(', ')}</span>
+        </div>
+        <div class="muted mono" style="margin-top:3px">${esc(d.path)}</div>
+      </div>
+      <div class="actions">
+        <button class="btn" data-open-dir="${esc(d.id)}">📂 打开</button>
+        <button class="btn" data-edit-dir="${esc(d.id)}">编辑</button>
+        <button class="btn danger" data-del-dir="${esc(d.id)}">移除</button>
+      </div>`;
     dirEl.append(box);
   }
-  if(!(STATE.allowed_dirs||[]).length) dirEl.innerHTML = '<div class="muted">尚未配置显式放行目录（默认仍可使用按需创建的对端临时工作区）。</div>';
+  if(!(STATE.allowed_dirs||[]).length) dirEl.innerHTML = '<div class="muted">尚未放行宿主机目录 — 点击上方「📁 选择目录」即可快速添加（默认也可直接使用按需创建的临时工作区）。</div>';
   const dpEl = $('dirPeers');
   const prevChecked = new Set([...dpEl.querySelectorAll('input[type=checkbox]:checked')].map(c => c.value));
+  const hadBoxes = dpEl.children.length > 0;
   dpEl.innerHTML = '';
   for(const peer of STATE.peers || []){
     const lbl = document.createElement('label');
     const cb = document.createElement('input');
-    cb.type = 'checkbox'; cb.value = peer.id; cb.checked = prevChecked.size ? prevChecked.has(peer.id) : true;
+    cb.type = 'checkbox'; cb.value = peer.id; cb.checked = hadBoxes ? prevChecked.has(peer.id) : true;
     lbl.append(cb, ' ', peer.id);
     dpEl.append(lbl);
   }
@@ -399,7 +429,7 @@ function render(){
   const wsBody = $('wsRows'); wsBody.innerHTML = '';
   for(const w of STATE.workspaces || []){
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td><span class="pill">${esc(w.peer_id)}</span></td><td class="mono">${esc(w.workspace_id)}</td><td>${w.files}</td><td>${fmtBytes(w.bytes)}</td><td><button class="btn danger" data-del-ws="${esc(w.peer_id)}/${esc(w.workspace_id)}">删除缓存</button></td>`;
+    tr.innerHTML = `<td><span class="pill">${esc(w.peer_id)}</span></td><td class="mono">${esc(w.workspace_id)}</td><td>${w.files}</td><td>${fmtBytes(w.bytes)}</td><td><div class="actions"><button class="btn" data-open-ws="${esc(w.peer_id)}/${esc(w.workspace_id)}">📂 打开</button><button class="btn danger" data-del-ws="${esc(w.peer_id)}/${esc(w.workspace_id)}">删除缓存</button></div></td>`;
     wsBody.append(tr);
   }
   if(!(STATE.workspaces||[]).length) wsBody.innerHTML = '<tr><td colspan="5" class="muted">当前无临时工作区缓存（客户端首次同步或调用引擎时自动创建）。</td></tr>';
@@ -531,18 +561,66 @@ $('btnSavePeer').onclick = async () => {
   }catch(e){ toast(e.message, true); }
 };
 
+function resetDirForm(){
+  editingDirId = null;
+  $('dirPath').value = '';
+  $('dirId').value = '';
+  $('dirMode').value = 'rw_script';
+  $('btnSaveDir').textContent = '+ 放行目录';
+  $('btnCancelDirEdit').classList.add('hide');
+  $('dirAdv').open = false;
+  for(const cb of $('dirPeers').querySelectorAll('input[type=checkbox]')) cb.checked = true;
+}
+
+$('btnCancelDirEdit').onclick = resetDirForm;
+
+$('btnPickDir').onclick = async () => {
+  const btn = $('btnPickDir');
+  btn.disabled = true; btn.textContent = '选择中...';
+  try{
+    const r = await api('/api/pick-directory', {initial_dir: $('dirPath').value.trim()});
+    if(!r.cancelled && r.path){
+      $('dirPath').value = r.path;
+      if(!editingDirId && !$('dirId').value.trim()) $('dirId').value = r.suggested_id || '';
+      toast('已选目录: ' + r.path + '，点击「放行目录」即可生效');
+    }
+  }catch(e){ toast(e.message, true); }
+  finally{ btn.disabled = false; btn.textContent = '📁 选择目录'; }
+};
+
+$('btnPickWfDir').onclick = async () => {
+  const btn = $('btnPickWfDir');
+  btn.disabled = true;
+  try{
+    const r = await api('/api/pick-directory', {});
+    if(!r.cancelled && r.path){
+      const lines = $('eWfDirs').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      if(!lines.includes(r.path)) lines.push(r.path);
+      $('eWfDirs').value = lines.join('\n');
+      enginesDirty = true;
+      toast('已添加工作流目录，请点击底部「保存引擎配置」生效');
+    }
+  }catch(e){ toast(e.message, true); }
+  finally{ btn.disabled = false; }
+};
+
 $('btnSaveDir').onclick = async () => {
   try{
+    const p = $('dirPath').value.trim();
+    if(!p) throw new Error('请先点击「选择目录」或输入宿主机目录路径');
+    const mode = $('dirMode').value;
+    const peers = readModuleChecks('dirPeers');
     const payload = {
-      id: $('dirId').value.trim(), name: $('dirName').value.trim(),
-      path: $('dirPath').value.trim(),
-      allowed_peers: readModuleChecks('dirPeers'),
-      read_only: $('dirReadOnly').checked,
-      allow_scripts: $('dirScripts').checked,
+      id: $('dirId').value.trim() || (editingDirId || ''),
+      path: p,
+      allowed_peers: peers,
+      read_only: mode === 'ro_script' || mode === 'ro_only',
+      allow_scripts: mode === 'rw_script' || mode === 'ro_script',
       enabled: true,
     };
     const r = await api('/api/allowed-dirs/save', payload);
-    STATE = r.state; render(); toast('服务端放行目录已保存（受内核沙箱严格隔离）');
+    STATE = r.state; resetDirForm(); render();
+    toast(`已放行目录「${r.allowed_dir.id}」（受内核沙箱严格隔离）`);
   }catch(e){ toast(e.message, true); }
 };
 
@@ -639,8 +717,47 @@ document.body.addEventListener('click', async e => {
     makeModuleChecks('peerModules', p.allowed_modules);
     return;
   }
+  const od = e.target.closest('[data-open-dir]');
+  if(od){ try{ await api('/api/open-directory', {dir_id: od.dataset.openDir}); }catch(err){ toast(err.message, true); } return; }
+  const ows = e.target.closest('[data-open-ws]');
+  if(ows){
+    const [peer_id, workspace_id] = ows.dataset.openWs.split('/', 2);
+    try{ await api('/api/open-directory', {peer_id, workspace_id}); }catch(err){ toast(err.message, true); }
+    return;
+  }
+  const ed = e.target.closest('[data-edit-dir]');
+  if(ed){
+    const d = (STATE.allowed_dirs || []).find(x => x.id === ed.dataset.editDir);
+    if(!d) return;
+    editingDirId = d.id;
+    $('dirPath').value = d.path;
+    $('dirId').value = d.id;
+    $('dirMode').value = d.read_only ? (d.allow_scripts ? 'ro_script' : 'ro_only') : (d.allow_scripts ? 'rw_script' : 'rw_only');
+    const allowSet = new Set(d.allowed_peers || []);
+    for(const cb of $('dirPeers').querySelectorAll('input[type=checkbox]')) cb.checked = allowSet.has(cb.value);
+    $('btnSaveDir').textContent = '保存修改';
+    $('btnCancelDirEdit').classList.remove('hide');
+    $('dirAdv').open = true;
+    return;
+  }
+  const tro = e.target.closest('[data-toggle-ro]');
+  if(tro){
+    const d = (STATE.allowed_dirs || []).find(x => x.id === tro.dataset.toggleRo);
+    if(!d) return;
+    try{ const r = await api('/api/allowed-dirs/save', {...d, read_only: !d.read_only}); STATE = r.state; render(); toast(`已切换为${r.allowed_dir.read_only?'只读':'读写'}模式`); }
+    catch(err){ toast(err.message, true); }
+    return;
+  }
+  const tsc = e.target.closest('[data-toggle-sc]');
+  if(tsc){
+    const d = (STATE.allowed_dirs || []).find(x => x.id === tsc.dataset.toggleSc);
+    if(!d) return;
+    try{ const r = await api('/api/allowed-dirs/save', {...d, allow_scripts: !d.allow_scripts}); STATE = r.state; render(); toast(`已${r.allowed_dir.allow_scripts?'开启':'关闭'}沙箱脚本权限`); }
+    catch(err){ toast(err.message, true); }
+    return;
+  }
   const dd = e.target.closest('[data-del-dir]');
-  if(dd){ try{ const r = await api('/api/allowed-dirs/delete', {id: dd.dataset.delDir}); STATE = r.state; render(); toast('已移除放行目录并清理沙箱授权'); }catch(err){ toast(err.message, true); } return; }
+  if(dd){ try{ const r = await api('/api/allowed-dirs/delete', {id: dd.dataset.delDir}); if(editingDirId === dd.dataset.delDir) resetDirForm(); STATE = r.state; render(); toast('已移除放行目录并清理沙箱授权'); }catch(err){ toast(err.message, true); } return; }
   const rp = e.target.closest('[data-rot-peer]');
   if(rp){ try{ const r = await api('/api/peers/rotate-token', {id: rp.dataset.rotPeer}); STATE = r.state; render(); toast('Token 已轮换'); }catch(err){ toast(err.message, true); } return; }
   const dpr = e.target.closest('[data-del-peer]');

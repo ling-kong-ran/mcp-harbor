@@ -555,6 +555,40 @@ class TestKernelSandboxAndApprovedDirs(unittest.TestCase):
             self.assertEqual(r2['device_profile']['gpu_name'], 'NVIDIA L40S')
             self.assertEqual(r2['device_profile']['hostname'], 'WS-CUSTOM1')
             self.assertEqual(r2['device_profile']['mode'], 'custom')
+
+            # Folder picker API + 1-click auto-id/auto-peers allowed-dirs save + open-directory guard
+            rt.config_store.upsert_peer({
+                'id': 'peer-a', 'name': 'Peer A', 'peer_ip': '10.203.73.2', 'listen_ip': '10.203.73.1',
+                'network_type': 'private_wg', 'token': 'a' * 64, 'enabled': True,
+            })
+            test_parent = pathlib.Path(__file__).resolve().parent
+            with tempfile.TemporaryDirectory(prefix='.test-pick-', dir=test_parent) as pick_tmp:
+                picked = pathlib.Path(pick_tmp) / 'My Assets'
+                picked.mkdir()
+                with mock.patch('gpu_mcp.admin_api.pick_directory_native', return_value=str(picked)):
+                    conn.request('POST', '/api/pick-directory', json.dumps({}), hdrs)
+                    rp = json.loads(conn.getresponse().read())
+                    self.assertFalse(rp['cancelled'])
+                    self.assertEqual(rp['path'], str(picked))
+                    self.assertEqual(rp['suggested_id'], 'my-assets')
+
+                # Auto-fill id, name, allowed_peers when only path is provided
+                conn.request('POST', '/api/allowed-dirs/save', json.dumps({'path': str(picked)}), hdrs)
+                rs = json.loads(conn.getresponse().read())
+                self.assertEqual(rs['allowed_dir']['id'], 'my-assets')
+                self.assertEqual(rs['allowed_dir']['allowed_peers'], ['peer-a'])
+
+                # Open approved dir allowed; unknown dir rejected
+                with mock.patch('gpu_mcp.admin_api._open_directory_native') as mock_open:
+                    conn.request('POST', '/api/open-directory', json.dumps({'dir_id': 'my-assets'}), hdrs)
+                    resp_ok = conn.getresponse()
+                    self.assertEqual(resp_ok.status, 200)
+                    resp_ok.read()
+                    mock_open.assert_called_once()
+                conn.request('POST', '/api/open-directory', json.dumps({'dir_id': 'nonexistent'}), hdrs)
+                resp_bad = conn.getresponse()
+                self.assertEqual(resp_bad.status, 400)
+                resp_bad.read()
             conn.close()
         finally:
             srv.stop()
