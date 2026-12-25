@@ -99,6 +99,7 @@ POSIX_HOME_RE = re.compile(
 IPV4_RE = re.compile(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])')
 IPV6_RE = re.compile(r'(?i)(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f:.]*(?:%[\w.-]+)?(?!\w)')
 BEARER_RE = re.compile(r'(?i)\bBearer\s+[\w.+/=-]{8,}')
+URL_CRED_RE = re.compile(r'(?i)(https?://)[^/\s:@]+(?::[^/\s@]+)?@')
 QUERY_SECRET_RE = re.compile(
     r'(?i)([?&](?:token|access_token|api_key|secret|signature|password)=)[^&\s"\'<>]+'
 )
@@ -117,6 +118,10 @@ LOCAL_ZONE_RE = re.compile(
 # Supports both ISO "T" and space-separated timestamps, with optional space before offset (+08:00 / +0800).
 ISO_TS_RE = re.compile(
     r'(?<!\w)\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:\s?(?:Z|[+-]\d\d:?\d\d))(?!\w)'
+)
+# Non-UTC numeric timezone offsets after RFC-2822/Git dates (e.g. `2026 +0800`, `1766677512 +0800`, `23:45:12 +0800`).
+GIT_TZ_OFFSET_RE = re.compile(
+    r'(?:(?<=\d\d:\d\d:\d\d\s)|(?<=\b(?:19|20)\d\d\s)|(?<=\b1[5-9]\d{8}\s))[+-](?:0[1-9]|1[0-4])[0-5]\d\b'
 )
 DNS_LINE_RE = re.compile(r'(?im)^[ \t]*(?:nameserver|search)[ \t]+[^\r\n]+')
 TS_DOMAIN_RE = re.compile(r'(?i)\b[a-z0-9][a-z0-9.-]*\.ts\.net\b')
@@ -266,6 +271,7 @@ def redact_text(text, *, profile=None):
     out = CPU_MODEL_RE.sub(lambda _m: _hold_rep(rep_cpu) if spoof else '[hardware]', out)
     out = PCI_BUS_RE.sub(lambda _m: _hold_rep(rep_pci) if spoof else '[pci-bus]', out)
     out = BEARER_RE.sub('[credential]', out)
+    out = URL_CRED_RE.sub(r'\1[credential]@', out)
     out = QUERY_SECRET_RE.sub(r'\1[redacted]', out)
     out = MAC_RE.sub(lambda _m: _hold_rep(rep_mac) if spoof else '[mac]', out)
     out = UNC_PATH_RE.sub('[local-path]', out)
@@ -275,6 +281,7 @@ def redact_text(text, *, profile=None):
     if '@' in out:
         out = EMAIL_RE.sub('[email]', out)
     out = ISO_TS_RE.sub(_to_utc_iso, out)
+    out = GIT_TZ_OFFSET_RE.sub('+0000', out)
     out = LOCAL_ZONE_RE.sub(lambda _m: _hold_rep(rep_tz) if spoof else 'UTC', out)
     out = IPV6_RE.sub(_redact_ipv6, out)
     out = IPV4_RE.sub(_redact_ipv4, out)

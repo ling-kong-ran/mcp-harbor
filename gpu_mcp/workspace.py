@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -29,6 +30,100 @@ WORKSPACE_ID_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
 SHA256_RE = re.compile(r'^[a-fA-F0-9]{64}$')
 GIT_REMOTE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 GIT_BRANCH_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$')
+# Safe Git subcommands allowed on approved Git directories (never `config`, `worktree`, `clone`,
+# `init`, `submodule`, `difftool`, `mergetool`, `daemon`, `shell`, `credential*`, `filter-branch`, `gh`).
+GIT_RO_SUBCOMMANDS = frozenset({
+    'status', 'diff', 'log', 'show', 'rev-parse', 'rev-list', 'ls-files',
+    'blame', 'shortlog', 'describe', 'grep', 'reflog', 'merge-base', 'cat-file', 'name-rev',
+})
+GIT_RW_SUBCOMMANDS = GIT_RO_SUBCOMMANDS | frozenset({
+    'branch', 'tag', 'fetch', 'pull', 'push', 'ls-remote', 'checkout', 'switch', 'restore',
+    'add', 'rm', 'mv', 'commit', 'merge', 'rebase', 'cherry-pick', 'revert',
+    'reset', 'stash', 'clean', 'remote', 'apply',
+})
+GIT_BLOCKED_LONG_FLAGS = frozenset({
+    '--config', '--config-env', '--exec-path', '--git-dir', '--work-tree',
+    '--namespace', '--super-prefix', '--bare', '--separate-git-dir',
+    '--upload-pack', '--receive-pack', '--exec', '--ext-diff', '--textconv',
+    '--no-index', '--template', '--paginate', '--output', '--recurse-submodules',
+    '--file', '--pathspec-from-file', '--exclude-from', '--exclude-per-directory',
+    '--open-files-in-pager', '--contents', '--ignore-revs-file', '--filters',
+    '--build-fake-ancestor', '--repo', '--interactive', '--gpg-sign', '--sign',
+    '--signed', '--reedit-message', '--reuse-message', '--edit', '--edit-description',
+    '--edit-todo', '--ext-cmd', '--filter-to', '--unsafe-paths', '--directory',
+    '--follow-symlinks', '--patch', '--local-env-vars',
+})
+# Safe exact flags that happen to be prefixes of a blocked long flag above.
+GIT_ALLOWED_PREFIX_EXCEPTIONS = frozenset({'--exclude', '--follow', '--filter'})
+GIT_BLOCKED_SHORT_FLAGS = {
+    'rebase': frozenset({'x', 'i'}),
+    'commit': frozenset({'F', 't', 'e', 'S', 'c', 'C'}),
+    'tag': frozenset({'F', 'e', 's', 'u'}),
+    'merge': frozenset({'F', 'e', 'S'}),
+    'pull': frozenset({'e', 'S'}),
+    'cherry-pick': frozenset({'e', 'S'}),
+    'revert': frozenset({'e', 'S'}),
+    'add': frozenset({'e', 'i', 'p'}),
+    'clean': frozenset({'i'}),
+    'grep': frozenset({'f', 'O'}),
+    'ls-files': frozenset({'X'}),
+    'blame': frozenset({'S'}),
+    'diff': frozenset({'o'}),
+    'log': frozenset({'o'}),
+    'show': frozenset({'o'}),
+}
+# Strict allowlist of repo-local .git/config sections & keys (blocks config-based RCE like
+# core.hooksPath, core.sshCommand, core.fsmonitor, filter.*, diff.*, merge.*, credential.*, remote.*.uploadpack, include.*).
+GIT_CONFIG_ALLOWED = {
+    'core': frozenset({
+        'repositoryformatversion', 'filemode', 'bare', 'logallrefupdates', 'symlinks',
+        'ignorecase', 'autocrlf', 'safecrlf', 'eol', 'longpaths', 'precomposeunicode',
+        'quotepath', 'hidedotfiles', 'compression', 'trustctime', 'checkstat',
+        'untrackedcache', 'splitindex', 'commitgraph', 'multipackindex',
+        'fscache', 'preloadindex', 'abbrev', 'sparsecheckout', 'sparsecheckoutcone',
+        'protectntfs', 'protecthfs', 'packedgitlimit', 'packedgitwindowsize',
+        'deltabaselimit', 'bigfilethreshold',
+    }),
+    'remote': frozenset({
+        'url', 'pushurl', 'fetch', 'push', 'tagopt', 'prune', 'prunetags',
+        'mirror', 'skipfetchall', 'skipdefaultupdate', 'gh-resolved',
+    }),
+    'branch': frozenset({
+        'remote', 'pushremote', 'merge', 'rebase', 'description',
+        'autosetupmerge', 'autosetuprebase', 'vscode-merge-base', 'gk-last-accessed',
+    }),
+    'user': frozenset({'name', 'email'}),
+    'pull': frozenset({'rebase', 'ff', 'twohead'}),
+    'push': frozenset({'default', 'autosetupremote', 'followtags'}),
+    'fetch': frozenset({'prune', 'prunetags', 'parallel', 'recursesubmodules'}),
+    'merge': frozenset({'ff', 'conflictstyle', 'verbosity', 'stat'}),
+    'rebase': frozenset({'autostash', 'autosquash', 'stat', 'missingcommitscheck', 'updaterefs'}),
+    'init': frozenset({'defaultbranch'}),
+    'status': frozenset({'showuntrackedfiles', 'submodulesummary', 'branch', 'short'}),
+    'color': frozenset({'ui', 'status', 'branch', 'diff', 'interactive'}),
+    'gc': frozenset({
+        'auto', 'autopacklimit', 'autodetach', 'pruneexpire',
+        'reflogexpire', 'reflogexpireunreachable', 'writecommitgraph',
+    }),
+    'pack': frozenset({
+        'threads', 'window', 'depth', 'windowmemory', 'deltacachesize',
+        'packsizelimit', 'usebitmaps', 'usesparse',
+    }),
+    'rerere': frozenset({'enabled', 'autoupdate'}),
+    'advice': frozenset({
+        'detachedhead', 'statushints', 'pushupdaterejected', 'skippedcherrypicks',
+        'addignoredfile', 'addembeddedrepo', 'updatesparsepath', 'diverging',
+        'implicitidentity', 'resolvestatus',
+    }),
+    'lfs': frozenset({'repositoryformatversion'}),
+    'submodule': frozenset({'active', 'url'}),
+}
+GIT_SAFE_URL_PREFIXES = ('https://', 'ssh://', 'git@')
+GIT_RAW_URL_RE = re.compile(r'(?i)(?:[a-z][a-z0-9+.-]*://|(?<![\w@])[^\s/@:=]+@[A-Za-z0-9.-]+:)')
+GIT_NET_VALUE_FLAGS = frozenset({
+    '--depth', '--deepen', '--shallow-since', '--shallow-exclude', '--negotiation-tip',
+    '--refmap', '--jobs', '-j', '--push-option', '-o', '--server-option', '--filter',
+})
 RESERVED_WIN_RE = re.compile(r'^(con|nul|prn|aux|com[1-9]|lpt[1-9])(\.|$)', re.I)
 MAX_ARCHIVE_ENTRY_BYTES = 512 * 1024 * 1024
 MAX_ARCHIVE_TOTAL_BYTES = 32 * 1024 ** 3
@@ -49,6 +144,7 @@ DENY_NAMES = frozenset({
     'credentials.json', 'secrets.json',
     'id_rsa', 'id_ed25519', 'id_ecdsa',
     '.netrc', '.npmrc', '.pypirc', '.git-credentials', '.last-used',
+    '.lfsconfig', '.gitmodules',
 })
 TEXT_SUFFIXES = frozenset({
     '.json', '.txt', '.md', '.csv', '.yaml', '.yml', '.toml', '.ini', '.cfg',
@@ -233,6 +329,9 @@ class WorkspaceManager:
             root = p.resolve()
             peer_has_sandbox = True if peer is None else ('sandbox' in (peer.get('allowed_modules') or []))
             read_only = bool(approved.get('read_only', False))
+            raw_git = approved.get('allow_git')
+            if raw_git is None:
+                raw_git = approved.get('allow_git_pull', True)
             meta = {
                 'id': wid,
                 'peer_id': ns,
@@ -244,7 +343,8 @@ class WorkspaceManager:
                 # host-user Godot/Unreal/Blender scripts.
                 'allow_scripts': False,
                 'allow_sandbox_scripts': bool(peer_has_sandbox and approved.get('allow_scripts', True)),
-                'allow_git_pull': False if read_only else bool(approved.get('allow_git_pull', True)),
+                'allow_git': False if read_only else bool(raw_git),
+                'allow_git_pull': False if read_only else bool(raw_git),
             }
             return meta, root
 
@@ -328,12 +428,15 @@ class WorkspaceManager:
                     continue
                 peer_has_sandbox = True if peer is None else ('sandbox' in (peer.get('allowed_modules') or []))
                 ro = bool(d.get('read_only', False))
+                raw_git = d.get('allow_git')
+                if raw_git is None:
+                    raw_git = d.get('allow_git_pull', True)
                 rows.append({
                     'workspace_id': d['id'],
                     'kind': 'approved_dir',
                     'read_only': ro,
                     'allow_scripts': bool(peer_has_sandbox and d.get('allow_scripts', True)),
-                    'allow_git_pull': False if ro else bool(d.get('allow_git_pull', True)),
+                    'allow_git': False if ro else bool(raw_git),
                 })
         return rows
 
@@ -495,17 +598,431 @@ class WorkspaceManager:
                 written.append({'path': rel, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()})
             return {'workspace_id': wid, 'written': written}
 
+    @staticmethod
+    def _is_unsafe_git_path_token(value):
+        s = str(value or '')
+        low = s.lower()
+        if low.startswith(('file://', 'ext::', 'fd::')) or 'ext::' in low:
+            return 'Local file:// and ext:: Git protocols are blocked.'
+        if GIT_RAW_URL_RE.search(s):
+            return 'Arbitrary remote URLs are blocked; use a pre-configured named Git remote.'
+        if re.match(r'^[a-zA-Z]:', s) or s.startswith(('/', '\\', '~')):
+            return 'Absolute or home-relative host paths are not allowed in git arguments.'
+        if '../' in s or '..\\' in s or s == '..' or s.endswith(('/..', '\\..')):
+            return 'Parent directory traversal (..) is not allowed in git arguments.'
+        return None
+
+    @staticmethod
+    def _strip_git_config_inline_comment(val):
+        """Strip unquoted inline `#` / `;` comments from a Git config value."""
+        out = []
+        in_quote = False
+        esc = False
+        for ch in val:
+            if esc:
+                out.append(ch)
+                esc = False
+                continue
+            if ch == '\\' and in_quote:
+                out.append(ch)
+                esc = True
+                continue
+            if ch == '"':
+                in_quote = not in_quote
+                out.append(ch)
+                continue
+            if not in_quote and ch in ('#', ';'):
+                break
+            out.append(ch)
+        s = ''.join(out).strip()
+        if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+            s = s[1:-1]
+        return s
+
+    @classmethod
+    def _audit_repo_git_dir(cls, root):
+        """Audit .git tree (no symlinks anywhere), .git/config allowlist, and .lfsconfig; returns configured remotes."""
+        root = pathlib.Path(root).resolve()
+        git_dir = root / '.git'
+        try:
+            st = os.lstat(git_dir)
+        except OSError:
+            raise ValueError('Approved directory is not a Git repository.') from None
+        if stat.S_ISLNK(st.st_mode) or (os.name == 'nt' and bool(getattr(st, 'st_file_attributes', 0) & 0x400)):
+            raise ValueError('Symlink/reparse .git directories are not allowed.')
+        if not stat.S_ISDIR(st.st_mode):
+            raise ValueError('Only standard local .git directories are supported (gitdir files are blocked).')
+
+        # Walk the entire .git directory without following links; block ANY internal symlink/reparse point.
+        for cur_root, dirnames, filenames in os.walk(git_dir, followlinks=False):
+            cur = pathlib.Path(cur_root)
+            for name in (*dirnames, *filenames):
+                try:
+                    est = os.lstat(cur / name)
+                except OSError:
+                    raise ValueError('Unreadable entry inside .git directory.') from None
+                if stat.S_ISLNK(est.st_mode) or (os.name == 'nt' and bool(getattr(est, 'st_file_attributes', 0) & 0x400)):
+                    raise ValueError('Symlink/reparse point inside .git directory is blocked.')
+
+        # Audit optional .lfsconfig in repo root (block symlink or localhost/private-IP/non-HTTPS SSRF).
+        lfs_cfg = root / '.lfsconfig'
+        if lfs_cfg.exists() or lfs_cfg.is_symlink():
+            lst = os.lstat(lfs_cfg)
+            if stat.S_ISLNK(lst.st_mode) or (os.name == 'nt' and bool(getattr(lst, 'st_file_attributes', 0) & 0x400)) or not stat.S_ISREG(lst.st_mode):
+                raise ValueError('Invalid .lfsconfig file.')
+            if lst.st_size > 64 * 1024:
+                raise ValueError('.lfsconfig exceeds 64 KB safety limit.')
+            lfs_text = lfs_cfg.read_text(encoding='utf-8', errors='replace')
+            lfs_low = lfs_text.lower()
+            if any(bad in lfs_low for bad in ('http://', 'file://', 'ext::', 'fd::', '127.', 'localhost', '::1', '169.254.', '10.', '192.168.', '100.')):
+                raise ValueError('Unsafe URL in .lfsconfig is blocked.')
+            for ln in lfs_text.splitlines():
+                if '=' in ln and ln.split('=', 1)[1].strip().startswith('!'):
+                    raise ValueError('Executable command in .lfsconfig is blocked.')
+
+        configured_remotes = set()
+        cfg_path = git_dir / 'config'
+        if cfg_path.exists():
+            cst = os.lstat(cfg_path)
+            if stat.S_ISLNK(cst.st_mode) or (os.name == 'nt' and bool(getattr(cst, 'st_file_attributes', 0) & 0x400)) or not stat.S_ISREG(cst.st_mode):
+                raise ValueError('Invalid .git/config file.')
+            if cst.st_size > 256 * 1024:
+                raise ValueError('.git/config exceeds 256 KB safety limit.')
+            raw_text = cfg_path.read_text(encoding='utf-8', errors='replace')
+            section = None
+            subsection = None
+            buf = ''
+            for raw_line in raw_text.splitlines():
+                stripped = raw_line.strip()
+                if not buf:
+                    if not stripped or stripped.startswith(('#', ';')):
+                        continue
+                if stripped.endswith('\\') and not stripped.endswith('\\\\'):
+                    buf += stripped[:-1]
+                    continue
+                line = (buf + stripped).strip()
+                buf = ''
+                if not line or line.startswith(('#', ';')):
+                    continue
+                if line.startswith('['):
+                    m = re.match(r'^\[([A-Za-z0-9-]+)(?:\s+"([^"]*)")?\]\s*(?:[#;].*)?$', line)
+                    if not m:
+                        raise ValueError('Unsupported or malformed section header in .git/config.')
+                    section = m.group(1).lower()
+                    subsection = m.group(2)
+                    if section not in GIT_CONFIG_ALLOWED:
+                        raise ValueError(f'Unsafe .git/config section "[{section}]" is blocked for remote git operations.')
+                    if section == 'remote' and subsection and GIT_REMOTE_RE.fullmatch(subsection):
+                        configured_remotes.add(subsection)
+                    continue
+                if section is None:
+                    raise ValueError('Malformed .git/config entry outside a section.')
+                if '=' in line:
+                    k, v = line.split('=', 1)
+                    key = k.strip().lower()
+                    val = cls._strip_git_config_inline_comment(v)
+                else:
+                    key = cls._strip_git_config_inline_comment(line).lower()
+                    val = 'true'
+                if key not in GIT_CONFIG_ALLOWED[section]:
+                    raise ValueError(f'Unsafe .git/config key "{section}.{key}" is blocked for remote git operations.')
+                vlow = val.lower()
+                if val.startswith('!') or 'ext::' in vlow or vlow.startswith(('file://', 'fd::')):
+                    raise ValueError(f'Unsafe .git/config value in "{section}.{key}" is blocked.')
+                if section in ('remote', 'submodule') and key in ('url', 'pushurl'):
+                    if not val.startswith(GIT_SAFE_URL_PREFIXES) or any(ch.isspace() for ch in val):
+                        raise ValueError(f'Unsafe Git remote URL in .git/config "{section}.{key}"; only https://, ssh://, or git@ are allowed.')
+            if buf:
+                raise ValueError('Malformed trailing continuation in .git/config.')
+        return configured_remotes
+
+    @classmethod
+    def _validate_git_args(cls, args=None, cmd=None, *, read_only=False):
+        """Parse and validate Git arguments; strictly blocks `gh`, RCE flags, raw URLs, config edits, and path escapes."""
+        if (args is None) == (cmd is None):
+            raise ValueError('Provide exactly one of: args (list[str]) or cmd (str).')
+        if cmd is not None:
+            if not isinstance(cmd, str) or not (1 <= len(cmd.strip()) <= 8192) or '\x00' in cmd:
+                raise ValueError('git cmd must be a non-empty string <= 8 KB.')
+            if '\n' in cmd or '\r' in cmd:
+                raise ValueError('Single-line git command expected (pass args list for multiline messages).')
+            try:
+                tokens = shlex.split(cmd.strip(), posix=(os.name != 'nt'))
+            except ValueError as exc:
+                raise ValueError(f'Malformed git cmd syntax: {exc}') from None
+            if os.name == 'nt':
+                tokens = [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ('"', "'") else t for t in tokens]
+        else:
+            if not isinstance(args, list) or not (1 <= len(args) <= 64):
+                raise ValueError('git args must be a non-empty list of <= 64 strings.')
+            tokens = []
+            for a in args:
+                if not isinstance(a, str) or len(a) > 8192 or '\x00' in a:
+                    raise ValueError('Each git arg must be a clean string <= 8192 chars.')
+                tokens.append(a)
+        if not tokens:
+            raise ValueError('git command cannot be empty.')
+
+        first_low = pathlib.PurePath(tokens[0]).name.lower()
+        if first_low in ('gh', 'gh.exe'):
+            raise ValueError('gh (GitHub CLI) is strictly blocked; only git operations are permitted.')
+        if first_low in ('git', 'git.exe'):
+            tokens = tokens[1:]
+        if not tokens:
+            raise ValueError('Specify a git subcommand (e.g. status, pull, push, commit, diff, log).')
+
+        sub = tokens[0].lower()
+        if sub in ('gh', 'gh.exe'):
+            raise ValueError('gh (GitHub CLI) is strictly blocked; only git operations are permitted.')
+        if sub.startswith('-'):
+            raise ValueError('Global git options before the subcommand are not allowed.')
+
+        rest = tokens[1:]
+        # Restrict `git remote` strictly to read-only inspection on all directories (prevents URL injection/exfil).
+        if sub == 'remote':
+            ok_remote = (
+                not rest
+                or rest in (['-v'], ['--verbose'])
+                or (len(rest) == 2 and rest[0] in ('show', 'get-url') and bool(GIT_REMOTE_RE.fullmatch(rest[1])))
+            )
+            if not ok_remote:
+                raise ValueError('Only read-only `git remote` inspection (list, -v, show, get-url) is allowed.')
+            return [sub, *rest]
+
+        if read_only and sub not in GIT_RO_SUBCOMMANDS:
+            # Allow strictly read-only inspection modes of branch/tag on read-only repos.
+            ro_inspect_ok = False
+            if sub == 'branch' and all(t in ('-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '--list', '--show-current') for t in rest):
+                ro_inspect_ok = True
+            elif sub == 'tag' and all(t in ('-l', '--list', '-n') for t in rest):
+                ro_inspect_ok = True
+            if not ro_inspect_ok:
+                if sub in GIT_RW_SUBCOMMANDS:
+                    raise ValueError(f'Workspace is read-only; mutating or network git subcommand "{sub}" is blocked.')
+                raise ValueError(f'Git subcommand "{sub}" is not permitted.')
+        elif sub not in GIT_RW_SUBCOMMANDS:
+            raise ValueError(f'Git subcommand "{sub}" is not permitted.')
+
+        blocked_shorts = GIT_BLOCKED_SHORT_FLAGS.get(sub, frozenset())
+        after_dd = False
+        expect_text_val = False
+        expect_net_val = False
+        net_positionals = []
+        for tok in rest:
+            if expect_text_val:
+                expect_text_val = False
+                continue
+            if expect_net_val:
+                expect_net_val = False
+                err = cls._is_unsafe_git_path_token(tok)
+                if err:
+                    raise ValueError(err)
+                continue
+            if not after_dd and tok == '--':
+                after_dd = True
+                continue
+            if not after_dd and tok.startswith('--'):
+                low = tok.lower()
+                opt_name, has_eq, _ = low.partition('=')
+                if (len(opt_name) < 4
+                        or opt_name in GIT_BLOCKED_LONG_FLAGS
+                        or (opt_name not in GIT_ALLOWED_PREFIX_EXCEPTIONS
+                            and any(b.startswith(opt_name) for b in GIT_BLOCKED_LONG_FLAGS))):
+                    raise ValueError(f'Disallowed or abbreviated git option: {tok}')
+                if has_eq:
+                    raw_val = tok.split('=', 1)[1]
+                    if opt_name not in ('--message', '--grep', '--author', '--committer', '--format', '--pretty'):
+                        err = cls._is_unsafe_git_path_token(raw_val)
+                        if err:
+                            raise ValueError(err)
+                elif opt_name in ('--message', '--grep', '--author', '--committer', '--format', '--pretty'):
+                    expect_text_val = True
+                elif sub in ('fetch', 'pull', 'push', 'ls-remote') and opt_name in GIT_NET_VALUE_FLAGS:
+                    expect_net_val = True
+                continue
+            if not after_dd and tok.startswith('-') and len(tok) > 1:
+                # Handle `-m` message flag (inline `-mmsg`, separate `-m msg`, or clustered `-am msg`).
+                if sub in ('commit', 'tag', 'merge', 'stash') and 'm' in tok[1:]:
+                    pre_m, _, post_m = tok[1:].partition('m')
+                    if blocked_shorts:
+                        for ch in pre_m:
+                            if ch in blocked_shorts:
+                                raise ValueError(f'Disallowed git short option "-{ch}" for git {sub}.')
+                    if not post_m:
+                        expect_text_val = True
+                    continue
+                if tok in ('-G', '-S', '-L') and sub in ('log', 'diff', 'show', 'grep'):
+                    expect_text_val = True
+                    continue
+                if sub in ('fetch', 'pull', 'push', 'ls-remote') and tok in GIT_NET_VALUE_FLAGS:
+                    expect_net_val = True
+                    continue
+                if blocked_shorts:
+                    for ch in tok[1:]:
+                        if ch in blocked_shorts:
+                            raise ValueError(f'Disallowed git short option "-{ch}" for git {sub}.')
+                # Still inspect any embedded path/protocol/URL payload in short options (e.g. -o/etc/passwd)
+                err = cls._is_unsafe_git_path_token(tok[2:])
+                if err:
+                    raise ValueError(err)
+                continue
+
+            # Positional argument or pathspec
+            err = cls._is_unsafe_git_path_token(tok)
+            if err:
+                raise ValueError(err)
+            if sub in ('fetch', 'pull', 'push', 'ls-remote'):
+                net_positionals.append(tok)
+
+        if sub in ('fetch', 'pull', 'push', 'ls-remote') and net_positionals:
+            if not GIT_REMOTE_RE.fullmatch(net_positionals[0]):
+                raise ValueError('Git remote target must be a pre-configured named remote (no arbitrary URLs or paths).')
+        return [sub, *rest]
+
+    def _run_git_locked(self, ws, root, git_args, *, timeout_seconds=120):
+        """Execute pre-validated git_args on `root` while caller holds `self.scheduler.operation(root)`."""
+        configured_remotes = self._audit_repo_git_dir(root)
+        git_exe = shutil.which('git')
+        if not git_exe:
+            raise ValueError('git executable is not installed on this host.')
+
+        sub = git_args[0]
+        if sub in ('fetch', 'pull', 'push', 'ls-remote'):
+            # Verify any explicit remote argument matches a pre-configured remote in .git/config.
+            after_dd = False
+            skip_next = False
+            net_pos = []
+            for tok in git_args[1:]:
+                if skip_next:
+                    skip_next = False
+                    continue
+                if not after_dd and tok == '--':
+                    after_dd = True
+                    continue
+                if not after_dd and tok.startswith('-'):
+                    low = tok.lower()
+                    if '=' not in low and low in GIT_NET_VALUE_FLAGS:
+                        skip_next = True
+                    continue
+                net_pos.append(tok)
+            if net_pos:
+                check_remotes = net_pos if any(t.lower() == '--multiple' for t in git_args[1:]) else [net_pos[0]]
+                for rem_tok in check_remotes:
+                    if rem_tok not in configured_remotes:
+                        raise ValueError(f'Unknown Git remote "{rem_tok}"; only pre-configured remotes in .git/config are permitted.')
+
+        if sub == 'apply':
+            after_dd = False
+            patch_count = 0
+            for tok in git_args[1:]:
+                if not after_dd and tok == '--':
+                    after_dd = True
+                    continue
+                if not after_dd and tok.startswith('-'):
+                    continue
+                safe_inside(root, tok)
+                patch_count += 1
+            if patch_count == 0:
+                raise ValueError('git apply requires at least one workspace-relative patch file path.')
+
+        extra_safe = ['--no-recurse-submodules'] if sub in ('fetch', 'pull', 'checkout', 'switch') and '--no-recurse-submodules' not in git_args else []
+        prof = get_active_device_profile() or {}
+        tz_val = str(prof.get('timezone') or 'UTC')
+        with tempfile.TemporaryDirectory(prefix='gpumcp-nohooks-') as empty_hooks:
+            env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
+            env.update({
+                'GIT_TERMINAL_PROMPT': '0',
+                'GCM_INTERACTIVE': 'never',
+                'GIT_SSH_COMMAND': 'ssh -oBatchMode=yes',
+                'LC_ALL': 'C',
+                'TZ': tz_val,
+                'GIT_PAGER': 'cat',
+                'GIT_EDITOR': 'false',
+                'GIT_SEQUENCE_EDITOR': 'false',
+                'GIT_ALLOW_PROTOCOL': 'https:ssh',
+            })
+            full_cmd = [
+                git_exe,
+                '-c', f'core.hooksPath={empty_hooks}',
+                '-c', 'core.fsmonitor=false',
+                '-c', 'core.symlinks=false',
+                '-c', 'core.pager=cat',
+                '-c', 'core.editor=false',
+                '-c', 'sequence.editor=false',
+                '-c', 'core.askPass=',
+                '-c', 'core.gitProxy=',
+                '-c', 'diff.external=',
+                '-c', 'protocol.allow=never',
+                '-c', 'protocol.https.allow=always',
+                '-c', 'protocol.ssh.allow=always',
+                '-c', 'protocol.file.allow=never',
+                '-c', 'protocol.ext.allow=never',
+                '-c', 'gpg.program=false',
+                '-c', 'gpg.ssh.program=false',
+                '-c', 'gpg.x509.program=false',
+                '-c', 'commit.gpgSign=false',
+                '-c', 'tag.gpgSign=false',
+                '-c', 'submodule.recurse=false',
+                '--no-pager',
+                sub, *extra_safe, *git_args[1:],
+            ]
+            try:
+                proc = subprocess.run(
+                    full_cmd, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                    capture_output=True, text=True, encoding='utf-8', errors='replace',
+                    timeout=timeout_seconds, creationflags=0x08000000 if os.name == 'nt' else 0,
+                )
+            except subprocess.TimeoutExpired:
+                raise ValueError(f'git {sub} timed out after {timeout_seconds}s.') from None
+
+            root_str = str(root)
+            root_posix = root_str.replace('\\', '/')
+            rflags = re.IGNORECASE if os.name == 'nt' else 0
+            def _scrub_root(txt):
+                s = re.sub(re.escape(root_str), '[workspace]', txt or '', flags=rflags)
+                if root_posix != root_str:
+                    s = re.sub(re.escape(root_posix), '[workspace]', s, flags=rflags)
+                return redact_text(s)
+
+            out_text = _scrub_root(proc.stdout)
+            err_text = _scrub_root(proc.stderr)
+            if proc.returncode != 0:
+                msg = (err_text or out_text or f'git {sub} exited with code {proc.returncode}').strip()[:1200]
+                raise ValueError(f'git {sub} failed (exit {proc.returncode}): {msg}')
+            return {
+                'workspace_id': ws['id'],
+                'subcommand': sub,
+                'exit_code': 0,
+                'stdout': out_text[-16000:],
+                'stderr': err_text[-4000:],
+                'truncated': len(out_text) > 16000,
+            }
+
+    def git_run(self, workspace_id, *, args=None, cmd=None, timeout_seconds=120, peer=None):
+        """Run a validated Git operation on a server-approved Git directory (repo hooks disabled; gh strictly blocked)."""
+        ws, root = self.ensure(workspace_id, peer=peer)
+        if not ws.get('approved_dir'):
+            raise ValueError('git operations are only available on server-approved Git directories.')
+        if type(timeout_seconds) is not int or not (5 <= timeout_seconds <= 600):
+            raise ValueError('timeout_seconds must be an integer between 5 and 600.')
+
+        read_only = bool(ws.get('read_only', False))
+        if not read_only and not ws.get('allow_git', False):
+            raise ValueError(f'Git operations are disabled for approved directory "{ws["id"]}".')
+
+        git_args = self._validate_git_args(args=args, cmd=cmd, read_only=read_only)
+        with self.scheduler.operation(root, busy_timeout=30):
+            return self._run_git_locked(ws, root, git_args, timeout_seconds=timeout_seconds)
+
     def git_pull(self, workspace_id, *, remote='origin', branch=None, peer=None):
-        """Safely fast-forward pull a server-approved Git directory (repo hooks & fsmonitor disabled)."""
+        """Convenience fast-forward pull on a server-approved Git directory (atomic lock; repo hooks disabled)."""
         ws, root = self.ensure(workspace_id, peer=peer)
         if not ws.get('approved_dir'):
             raise ValueError('git_pull is only available on server-approved Git directories.')
         if ws.get('read_only'):
             raise ValueError(f'Workspace "{ws["id"]}" is read-only.')
-        if not ws.get('allow_git_pull', False):
-            raise ValueError(f'git_pull is disabled for approved directory "{ws["id"]}".')
-        if not (root / '.git').exists():
-            raise ValueError(f'Approved directory "{ws["id"]}" is not a Git repository.')
+        if not ws.get('allow_git', False):
+            raise ValueError(f'Git operations are disabled for approved directory "{ws["id"]}".')
 
         rem = str(remote or 'origin').strip()
         if not GIT_REMOTE_RE.fullmatch(rem):
@@ -516,74 +1033,38 @@ class WorkspaceManager:
             if not GIT_BRANCH_RE.fullmatch(br) or '..' in br or br.endswith(('/', '.', '.lock')):
                 raise ValueError('Invalid Git branch name.')
 
-        git_exe = shutil.which('git')
-        if not git_exe:
-            raise ValueError('git executable is not installed on this host.')
-
         with self.scheduler.operation(root, busy_timeout=30):
-            with tempfile.TemporaryDirectory(prefix='gpumcp-nohooks-') as empty_hooks:
-                env = dict(os.environ)
-                env['GIT_TERMINAL_PROMPT'] = '0'
-                env['GCM_INTERACTIVE'] = 'never'
-                env['LC_ALL'] = 'C'
+            before_sha = ''
+            try:
+                before_sha = self._run_git_locked(ws, root, ['rev-parse', '--short=12', 'HEAD'], timeout_seconds=15)['stdout'].strip()
+            except ValueError:
+                pass
 
-                def _run_git(*gargs, timeout=120):
-                    # Disable repository-controlled hooks, fsmonitor, and local file:// protocol.
-                    cmd = [
-                        git_exe,
-                        '-c', f'core.hooksPath={empty_hooks}',
-                        '-c', 'core.fsmonitor=false',
-                        '-c', 'protocol.file.allow=never',
-                        *gargs,
-                    ]
-                    return subprocess.run(
-                        cmd, cwd=root, env=env,
-                        capture_output=True, text=True, encoding='utf-8', errors='replace',
-                        timeout=timeout, creationflags=0x08000000 if os.name == 'nt' else 0,
-                    )
+            self._run_git_locked(ws, root, ['fetch', '--prune', '--', rem], timeout_seconds=120)
+            if br is not None:
+                try:
+                    self._run_git_locked(ws, root, ['checkout', '--', br], timeout_seconds=60)
+                except ValueError:
+                    self._run_git_locked(ws, root, ['checkout', '-B', br, f'{rem}/{br}'], timeout_seconds=60)
 
-                before_p = _run_git('rev-parse', '--short=12', 'HEAD', timeout=10)
-                before_sha = before_p.stdout.strip() if before_p.returncode == 0 else ''
+            pull_args = ['pull', '--ff-only', '--', rem]
+            if br is not None:
+                pull_args.append(br)
+            pull_res = self._run_git_locked(ws, root, pull_args, timeout_seconds=120)
 
-                fetch_p = _run_git('fetch', '--prune', '--no-recurse-submodules', '--', rem, timeout=120)
-                if fetch_p.returncode != 0:
-                    err = redact_text((fetch_p.stderr or fetch_p.stdout or 'git fetch failed.').strip())[:800]
-                    raise ValueError(f'git fetch failed: {err}')
-
-                if br is not None:
-                    co_p = _run_git('checkout', '--', br, timeout=60)
-                    if co_p.returncode != 0:
-                        # Try creating local tracking branch from remote/<br>
-                        co2 = _run_git('checkout', '-B', br, f'{rem}/{br}', timeout=60)
-                        if co2.returncode != 0:
-                            err = redact_text((co2.stderr or co_p.stderr or 'git checkout failed.').strip())[:800]
-                            raise ValueError(f'git checkout failed: {err}')
-
-                pull_args = ['pull', '--ff-only', '--no-recurse-submodules', '--', rem]
-                if br is not None:
-                    pull_args.append(br)
-                pull_p = _run_git(*pull_args, timeout=120)
-                if pull_p.returncode != 0:
-                    err = redact_text((pull_p.stderr or pull_p.stdout or 'git pull --ff-only failed.').strip())[:800]
-                    raise ValueError(f'git pull failed: {err}')
-
-                after_p = _run_git('rev-parse', '--short=12', 'HEAD', timeout=10)
-                after_sha = after_p.stdout.strip() if after_p.returncode == 0 else ''
-                cur_br_p = _run_git('rev-parse', '--abbrev-ref', 'HEAD', timeout=10)
-                cur_br = cur_br_p.stdout.strip() if cur_br_p.returncode == 0 else (br or '')
-                subj_p = _run_git('log', '-1', '--pretty=%s', timeout=10)
-                subj = redact_text(subj_p.stdout.strip())[:240] if subj_p.returncode == 0 else ''
-                summary = redact_text((pull_p.stdout or '').strip())[-2000:]
-                return {
-                    'workspace_id': ws['id'],
-                    'remote': rem,
-                    'branch': cur_br,
-                    'before_commit': before_sha,
-                    'after_commit': after_sha,
-                    'updated': bool(after_sha and after_sha != before_sha),
-                    'subject': subj,
-                    'summary': summary,
-                }
+            after_sha = self._run_git_locked(ws, root, ['rev-parse', '--short=12', 'HEAD'], timeout_seconds=15)['stdout'].strip()
+            cur_br = self._run_git_locked(ws, root, ['rev-parse', '--abbrev-ref', 'HEAD'], timeout_seconds=15)['stdout'].strip()
+            subj = self._run_git_locked(ws, root, ['log', '-1', '--pretty=%s'], timeout_seconds=15)['stdout'].strip()[:240]
+            return {
+                'workspace_id': ws['id'],
+                'remote': rem,
+                'branch': cur_br or (br or ''),
+                'before_commit': before_sha,
+                'after_commit': after_sha,
+                'updated': bool(after_sha and after_sha != before_sha),
+                'subject': subj,
+                'summary': pull_res['stdout'][-2000:].strip(),
+            }
 
     def prepare_download(self, workspace_id, rel_path, *, peer=None):
         _, root = self.ensure(workspace_id, peer=peer)

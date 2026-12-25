@@ -43,6 +43,7 @@ SKIP_NAMES = frozenset({
     'credentials.json', 'secrets.json',
     'id_rsa', 'id_ed25519', 'id_ecdsa',
     '.netrc', '.npmrc', '.pypirc', '.git-credentials', '.last-used',
+    '.lfsconfig', '.gitmodules',
 })
 
 

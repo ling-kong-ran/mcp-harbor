@@ -75,7 +75,7 @@ def _normalize_engines(eng):
 def default_config(data_dir=None):
     base = pathlib.Path(data_dir) if data_dir else (default_base_dir() / 'data')
     return {
-        'version': 2,
+        'version': 3,
         'port': 18780,
         'admin_port': 18781,
         'data_dir': str(base),
@@ -234,6 +234,9 @@ def validate_allowed_dir(entry, *, config_dir=None, data_dir=None):
         if pid not in clean_peers:
             clean_peers.append(pid)
     read_only = bool(entry.get('read_only', False))
+    raw_git = entry.get('allow_git')
+    if raw_git is None:
+        raw_git = entry.get('allow_git_pull', True)
     return {
         'id': did,
         'name': str(entry.get('name') or did)[:100],
@@ -241,7 +244,7 @@ def validate_allowed_dir(entry, *, config_dir=None, data_dir=None):
         'allowed_peers': clean_peers,
         'read_only': read_only,
         'allow_scripts': bool(entry.get('allow_scripts', True)),
-        'allow_git_pull': False if read_only else bool(entry.get('allow_git_pull', True)),
+        'allow_git': bool(raw_git),
         'enabled': bool(entry.get('enabled', True)),
     }
 
@@ -299,14 +302,27 @@ class ConfigStore:
                 allowed_eng = set(cfg['engines'].keys())
                 cfg['engines'].update({k: v for k, v in raw['engines'].items() if k in allowed_eng})
             # Gracefully migrate legacy peer fields (drop removed pytest/allow_tests).
+            raw_ver = int(raw.get('version') or 2) if isinstance(raw.get('version'), int) else 2
             for p in cfg.get('peers') or []:
                 if isinstance(p, dict):
                     p.pop('allow_tests', None)
                     if isinstance(p.get('allowed_modules'), list):
                         mods = [m if m != 'pytest' else 'sandbox' for m in p['allowed_modules']]
-                        p['allowed_modules'] = [m for i, m in enumerate(mods) if m in ALL_MODULES and m not in mods[:i]]
+                        mods = [m for i, m in enumerate(mods) if m in ALL_MODULES and m not in mods[:i]]
+                        # v2 -> v3 migration: prevent silent privilege escalation for peers that
+                        # previously unchecked allow_scripts to disable both sandbox & engine scripts.
+                        if raw_ver < 3 and p.get('allow_scripts') is False and 'sandbox' in mods:
+                            mods = [m for m in mods if m != 'sandbox']
+                        p['allowed_modules'] = mods
+            cfg['version'] = 3
             if not isinstance(cfg.get('allowed_dirs'), list):
                 cfg['allowed_dirs'] = []
+            for d in cfg['allowed_dirs']:
+                if isinstance(d, dict):
+                    if 'allow_git' not in d:
+                        d['allow_git'] = bool(d.pop('allow_git_pull', True))
+                    else:
+                        d.pop('allow_git_pull', None)
             try:
                 cfg['device_profile'] = validate_device_profile(
                     raw.get('device_profile') if isinstance(raw.get('device_profile'), dict) else cfg['device_profile'],

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """GPU MCP v2 — Single unified host daemon and CLI."""
 import argparse
+import html
 import json
 import logging
 import logging.handlers
@@ -125,13 +126,13 @@ def _cmd_install_autostart(args):
         prog_args = [py_exe, str(app_file), '--no-open']
         if args.config:
             prog_args += ['--config', str(pathlib.Path(args.config).resolve())]
-        args_xml = '\n'.join(f'    <string>{a}</string>' for a in prog_args)
+        args_xml = '\n'.join(f'    <string>{html.escape(a, quote=False)}</string>' for a in prog_args)
         plist = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
             '<plist version="1.0"><dict>\n'
             '  <key>Label</key><string>com.gpumcp.server</string>\n'
-            f'  <key>WorkingDirectory</key><string>{app_file.parent}</string>\n'
+            f'  <key>WorkingDirectory</key><string>{html.escape(str(app_file.parent), quote=False)}</string>\n'
             f'  <key>ProgramArguments</key><array>\n{args_xml}\n  </array>\n'
             '  <key>RunAtLoad</key><true/>\n'
             '  <key>KeepAlive</key><true/>\n'

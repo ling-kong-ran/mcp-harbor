@@ -147,6 +147,8 @@ def _parse_cmd_shorthand(cmd_str):
     if head_stem.endswith('.exe'):
         head_stem = head_stem[:-4]
 
+    if head_stem == 'gh':
+        raise ValueError('gh (GitHub CLI) is strictly disabled.')
     if head_stem in ('pytest', 'unittest'):
         return 'python', None, None, head_stem, tokens[1:]
 
@@ -419,7 +421,7 @@ class SandboxEngine:
                 'exit /b 0\r\n',
                 encoding='ascii',
             )
-            for blocked in ('ipconfig', 'getmac', 'systeminfo', 'wmic', 'reg', 'tasklist', 'quser', 'net', 'netsh', 'arp', 'route'):
+            for blocked in ('ipconfig', 'getmac', 'systeminfo', 'wmic', 'reg', 'tasklist', 'quser', 'net', 'netsh', 'arp', 'route', 'gh'):
                 (shims_dir / f'{blocked}.cmd').write_text(
                     '@echo off\r\necho Host reconnaissance is disabled in sandbox. 1>&2\r\nexit /b 1\r\n',
                     encoding='ascii',
@@ -479,7 +481,7 @@ class SandboxEngine:
                 f"printf '| NVIDIA-SMI %s    Driver Version: %s    CUDA Version: 12.8 |\\n' '{g_drv}' '{g_drv}'\n"
                 f"printf '|   0  %s    0MiB / %dMiB    %s |\\n' '{g_name}' {g_vram} '{g_pci}'",
             )
-            for blocked in ('lspci', 'dmidecode', 'lscpu', 'lsblk', 'ifconfig', 'hostnamectl', 'ioreg', 'system_profiler', 'scutil', 'sw_vers', 'networksetup', 'diskutil', 'netstat'):
+            for blocked in ('lspci', 'dmidecode', 'lscpu', 'lsblk', 'ifconfig', 'hostnamectl', 'ioreg', 'system_profiler', 'scutil', 'sw_vers', 'networksetup', 'diskutil', 'netstat', 'gh'):
                 _sh_file(blocked, "printf 'Host reconnaissance is disabled in sandbox.\\n' >&2; exit 1")
 
         return '/tmp/shims' if backend == 'linux_bwrap' else str(shims_dir)
@@ -549,7 +551,7 @@ return ("| NVIDIA-SMI " + {g_drv} + "   Driver Version: " + {g_drv} + "   CUDA V
 foreach ($k in $fnMap.Keys) {{
   $iss.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new($k, $fnMap[$k], $opts, $null))
 }}
-foreach ($blk in @('ipconfig','getmac','systeminfo','wmic','reg','net','netsh','tasklist','quser','arp','route','Get-CimInstance','Get-WmiObject','Get-NetAdapter','Get-NetIPAddress','Get-NetIPConfiguration','Get-ComputerInfo','Get-Volume','Get-Disk','Get-PhysicalDisk','Start-Process','Invoke-Expression','Import-Module')) {{
+foreach ($blk in @('gh','ipconfig','getmac','systeminfo','wmic','reg','net','netsh','tasklist','quser','arp','route','Get-CimInstance','Get-WmiObject','Get-NetAdapter','Get-NetIPAddress','Get-NetIPConfiguration','Get-ComputerInfo','Get-Volume','Get-Disk','Get-PhysicalDisk','Start-Process','Invoke-Expression','Import-Module')) {{
   $iss.Commands.Add([System.Management.Automation.Runspaces.SessionStateFunctionEntry]::new($blk, "throw 'Host reconnaissance command is disabled in sandbox.'", $opts, $null))
 }}
 $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace($iss)
@@ -787,6 +789,8 @@ try {{
                     return sorted(set(found))
 
                 before = {f: (f.stat().st_mtime_ns, f.stat().st_size, sha256_file(f)) for f in scan_outputs()}
+                git_marker = root / '.git'
+                had_git = git_marker.exists() or git_marker.is_symlink()
                 started = time.monotonic()
                 proc = self.launcher(
                     argv, work_dir, root, job_tmp, log_file, env,
@@ -809,6 +813,15 @@ try {{
                     with self._lock:
                         self._running.pop(job_id, None)
                     proc.close()
+                    # Prevent a sandbox script from turning a non-Git workspace into a poisoned .git directory.
+                    if not had_git and (git_marker.exists() or git_marker.is_symlink()):
+                        try:
+                            if git_marker.is_symlink() or git_marker.is_file():
+                                git_marker.unlink(missing_ok=True)
+                            else:
+                                shutil.rmtree(git_marker, ignore_errors=True)
+                        except OSError:
+                            pass
 
                 if self.jobs.is_cancelled(job_id):
                     return

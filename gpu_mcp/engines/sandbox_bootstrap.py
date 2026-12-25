@@ -19,6 +19,7 @@ import locale
 import os
 import pathlib
 import platform
+import re
 import runpy
 import shlex
 import socket
@@ -27,6 +28,7 @@ import sys
 import time
 import uuid
 
+_SHELL_SEP_SUB = re.compile(r'[;&|()`\r\n$<>"\',]+').sub
 _APPLIED = False
 
 _BLOCKED_RECON_EXES = frozenset({
@@ -35,7 +37,7 @@ _BLOCKED_RECON_EXES = frozenset({
     'route', 'nbtstat', 'nslookup', 'dsregcmd', 'driverquery', 'msinfo32', 'dxdiag',
     'dmidecode', 'lspci', 'lscpu', 'lsblk', 'ifconfig', 'hostnamectl', 'uname',
     'ioreg', 'system_profiler', 'scutil', 'sw_vers', 'dscl', 'id', 'nvidia-smi',
-    'networksetup', 'diskutil', 'netstat',
+    'networksetup', 'diskutil', 'netstat', 'gh',
 })
 _SHELL_EXES = frozenset({'cmd', 'powershell', 'pwsh', 'sh', 'bash', 'zsh', 'wscript', 'cscript', 'mshta'})
 _BLOCKED_SHELL_MARKERS = (
@@ -367,10 +369,12 @@ def _apply_persona(persona, *, pyboot_dir=None, persona_file=None):
     subprocess.Popen = _SpoofedPopen
 
     def _check_cmdline(raw_text):
-        low = raw_text.lower()
+        cleaned = raw_text.replace('^', '') if os.name == 'nt' else raw_text
+        low = cleaned.lower()
         if any(m in low for m in _BLOCKED_SHELL_MARKERS):
             raise PermissionError('Host hardware/registry probing is blocked in sandbox.')
-        toks = _split_argv_tokens(raw_text)
+        # Split unspaced shell metacharacters AND inner quotes (e.g. `cmd /c "echo hi;gh auth status"`).
+        toks = _SHELL_SEP_SUB(' ', cleaned).split()
         for i, tok in enumerate(toks):
             st = _exe_stem(tok)
             if st in _BLOCKED_RECON_EXES:

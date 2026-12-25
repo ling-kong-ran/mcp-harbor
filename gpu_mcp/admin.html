@@ -399,7 +399,7 @@ function render(){
           <span class="pill acc mono">${esc(d.id)}</span>
           <span class="pill btn-pill ${d.read_only?'warn':'ok'}" data-toggle-ro="${esc(d.id)}" title="点击切换读写/只读">${d.read_only?'只读':'读写'}</span>
           <span class="pill btn-pill ${d.allow_scripts?'ok':''}" data-toggle-sc="${esc(d.id)}" title="点击开关沙箱脚本">脚本:${d.allow_scripts?'开':'关'}</span>
-          ${d.read_only ? '' : `<span class="pill btn-pill ${d.allow_git_pull!==false?'ok':''}" data-toggle-git="${esc(d.id)}" title="点击开关远端触发 git pull（仅快进，禁用仓库 hooks）">Git拉取:${d.allow_git_pull!==false?'开':'关'}</span>`}
+          ${d.read_only ? '' : `<span class="pill btn-pill ${d.allow_git!==false?'ok':''}" data-toggle-git="${esc(d.id)}" title="点击开关远端 git 操作（支持 pull/push/commit/branch/status 等全部安全 git 命令；严格禁止 gh）">Git:${d.allow_git!==false?'开':'关'}</span>`}
           <span class="muted">对端: ${(d.allowed_peers||[]).map(esc).join(', ')}</span>
         </div>
         <div class="muted mono" style="margin-top:3px">${esc(d.path)}</div>
@@ -619,12 +619,14 @@ $('btnSaveDir').onclick = async () => {
     if(!p) throw new Error('请先点击「选择目录」或输入宿主机目录路径');
     const mode = $('dirMode').value;
     const peers = readModuleChecks('dirPeers');
+    const existingDir = editingDirId ? (STATE.allowed_dirs || []).find(x => x.id === editingDirId) : null;
     const payload = {
       id: $('dirId').value.trim() || (editingDirId || ''),
       path: p,
       allowed_peers: peers,
       read_only: mode === 'ro_script' || mode === 'ro_only',
       allow_scripts: mode === 'rw_script' || mode === 'ro_script',
+      allow_git: existingDir ? existingDir.allow_git : true,
       enabled: true,
     };
     const r = await api('/api/allowed-dirs/save', payload);
@@ -769,7 +771,7 @@ document.body.addEventListener('click', async e => {
   if(tgit){
     const d = (STATE.allowed_dirs || []).find(x => x.id === tgit.dataset.toggleGit);
     if(!d) return;
-    try{ const r = await api('/api/allowed-dirs/save', {...d, allow_git_pull: !(d.allow_git_pull !== false)}); STATE = r.state; render(); toast(`已${r.allowed_dir.allow_git_pull?'开启':'关闭'} git pull 权限`); }
+    try{ const r = await api('/api/allowed-dirs/save', {...d, allow_git: !(d.allow_git !== false)}); STATE = r.state; render(); toast(`已${r.allowed_dir.allow_git?'开启':'关闭'} Git 操作权限（gh 始终禁止）`); }
     catch(err){ toast(err.message, true); }
     return;
   }

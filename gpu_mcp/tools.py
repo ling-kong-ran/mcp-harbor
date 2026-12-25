@@ -157,6 +157,7 @@ WORKSPACE_DOC = {
     'read': {'path': 'str (required)'},
     'write': {'files': '[{path, content}] (1..20 UTF-8 files <= 256 KB each, required)'},
     'extract': {'archive_path': 'str (required)', 'destination': 'str (required)', 'strip_components': 'int (0..8)?', 'expected_sha256': '64-hex?'},
+    'git': {'cmd': 'str (e.g. "status -s", "pull --ff-only", "checkout main", "commit -m msg", "push")', 'args': 'str[] (alternative to cmd)', 'timeout_seconds': 'int (5..600)?'},
     'git_pull': {'remote': 'str (default origin)?', 'branch': 'str?'},
     'delete': {},
 }
@@ -284,11 +285,11 @@ def _build_compact_tools(active_modules, default_workspace='default'):
     if mods & WORKSPACE_MODULES:
         tools.append(_t(
             'gpu_workspace',
-            'Manage workspaces & approved dirs: list, files, read, write, extract, git_pull (fast-forward approved Git repo), or delete.',
+            'Manage workspaces & approved dirs: list, files, read, write, extract, git (all safe git ops, gh blocked), git_pull, or delete.',
             {
-                'action': {'type': 'string', 'enum': ['list', 'files', 'read', 'write', 'extract', 'git_pull', 'delete']},
+                'action': {'type': 'string', 'enum': ['list', 'files', 'read', 'write', 'extract', 'git', 'git_pull', 'delete']},
                 'workspace_id': {'type': 'string', 'description': ws_hint},
-                'arguments': {'type': 'object', 'description': 'Action-specific params (e.g. path, prefix, files, archive_path, destination, remote, branch).'},
+                'arguments': {'type': 'object', 'description': 'Action-specific params (e.g. path, prefix, files, archive_path, destination, cmd/args for git, remote/branch).'},
             },
             ['action'],
             readonly=False,
@@ -322,6 +323,7 @@ def _build_flat_tools(active_modules, default_workspace='default'):
         tools.append(_t('workspace_read', 'Read a UTF-8 text file (<= 256 KB) with host metadata redacted.', {**pp, 'path': STR}, [*pr, 'path'], readonly=True))
         tools.append(_t('workspace_write', 'Atomically write 1..20 small UTF-8 text files (<= 256 KB each).', {**pp, 'files': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': STR, 'content': STR}, 'required': ['path', 'content'], 'additionalProperties': False}}}, [*pr, 'files'], readonly=False))
         tools.append(_t('workspace_extract', 'Extract a synced zip/tar archive into a new folder inside the workspace.', {**pp, 'archive_path': STR, 'destination': STR, 'strip_components': INT, 'expected_sha256': STR}, [*pr, 'archive_path', 'destination'], readonly=False))
+        tools.append(_t('workspace_git', 'Run a safe git operation on a server-approved Git directory (gh strictly blocked, repo hooks disabled).', {**pp, 'cmd': STR, 'args': STR_LIST, 'timeout_seconds': INT}, pr, readonly=False))
         tools.append(_t('workspace_git_pull', 'Fast-forward git pull a server-approved Git directory (repo hooks disabled).', {**pp, 'remote': STR, 'branch': STR}, pr, readonly=False))
         tools.append(_t('workspace_delete', 'Delete an ephemeral server workspace to free disk space.', {**pp}, pr, readonly=False, destructive=True))
 
@@ -626,13 +628,21 @@ def dispatch_tool(runtime, peer, active_modules, default_workspace, name, argume
                     wid, sub['archive_path'], sub['destination'],
                     sub.get('strip_components', 0), sub.get('expected_sha256'), peer=peer,
                 ))
+            if act == 'git':
+                return _ok_mcp(runtime.workspaces.git_run(
+                    wid,
+                    args=sub.get('args'),
+                    cmd=sub.get('cmd'),
+                    timeout_seconds=sub.get('timeout_seconds', 120),
+                    peer=peer,
+                ))
             if act == 'git_pull':
                 return _ok_mcp(runtime.workspaces.git_pull(
                     wid, remote=sub.get('remote', 'origin'), branch=sub.get('branch'), peer=peer,
                 ))
             if act == 'delete':
                 return _ok_mcp(runtime.workspaces.delete_workspace(wid, peer=peer))
-            raise ValueError('action must be list, files, read, write, extract, git_pull, or delete.')
+            raise ValueError('action must be list, files, read, write, extract, git, git_pull, or delete.')
 
         if name in ('gpu_artifact', 'artifact_info'):
             return _artifact_reply(runtime, peer, args)
@@ -662,6 +672,8 @@ def dispatch_tool(runtime, peer, active_modules, default_workspace, name, argume
             return _ok_mcp(runtime.workspaces.write_text_files(resolve_ws(), args['files'], peer=peer))
         if name == 'workspace_extract':
             return _ok_mcp(runtime.workspaces.extract_archive(resolve_ws(), args['archive_path'], args['destination'], args.get('strip_components', 0), args.get('expected_sha256'), peer=peer))
+        if name == 'workspace_git':
+            return _ok_mcp(runtime.workspaces.git_run(resolve_ws(), args=args.get('args'), cmd=args.get('cmd'), timeout_seconds=args.get('timeout_seconds', 120), peer=peer))
         if name == 'workspace_git_pull':
             return _ok_mcp(runtime.workspaces.git_pull(resolve_ws(), remote=args.get('remote', 'origin'), branch=args.get('branch'), peer=peer))
         if name == 'workspace_delete':

@@ -358,6 +358,28 @@ class HostFingerprintVault:
             uv = (u or '').strip()
             if uv.lower() not in GENERIC_ACCOUNT_WORDS:
                 self._add(self.usernames, uv, min_len=3, track_encoded=False)
+        # Also collect host ~/.gitconfig [user] name/email so git log/show cannot leak host identity.
+        try:
+            gitconfig = pathlib.Path.home() / '.gitconfig'
+            if gitconfig.is_file() and gitconfig.stat().st_size <= 64 * 1024:
+                in_user = False
+                for raw_ln in gitconfig.read_text(encoding='utf-8', errors='replace').splitlines():
+                    ln = raw_ln.strip()
+                    if not ln or ln.startswith(('#', ';')):
+                        continue
+                    if ln.startswith('['):
+                        in_user = ln.lower().startswith('[user]')
+                        continue
+                    if in_user and '=' in ln:
+                        gk, gv = ln.split('=', 1)
+                        gk = gk.strip().lower()
+                        gv = gv.split('#', 1)[0].split(';', 1)[0].strip().strip('"').strip()
+                        if gk == 'name' and gv.lower() not in GENERIC_ACCOUNT_WORDS:
+                            self._add(self.usernames, gv, min_len=3, track_encoded=False)
+                        elif gk == 'email' and '@' in gv:
+                            self._add(self.hardware_ids, gv, min_len=5, track_encoded=True)
+        except OSError:
+            pass
         self.register_host_paths([pathlib.Path.home()])
 
         # 2. Local MAC from uuid.getnode()

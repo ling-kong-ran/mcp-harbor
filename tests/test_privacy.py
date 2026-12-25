@@ -198,6 +198,20 @@ class TestPrivacy(unittest.TestCase):
         self.assertNotIn('DEV_2685', pnp_out)
         self.assertIn('[pci-device]', pnp_out)
 
+    def test_redacts_embedded_git_url_credentials_while_preserving_clean_urls(self):
+        out = redact_text(
+            'fatal: https://user:ghp_SecretToken987654321@github.com/org/repo.git and clean https://github.com/org/repo.git'
+        )
+        self.assertNotIn('ghp_SecretToken987654321', out)
+        self.assertIn('https://[credential]@github.com/org/repo.git', out)
+        self.assertIn('clean https://github.com/org/repo.git', out)
+
+        # P1-1: Redact non-UTC Git RFC-2822 & raw commit timestamp offsets
+        git_out = redact_text('Date:   Thu Dec 25 23:45:12 2026 +0800\nauthor Dev <d@example.com> 1766677512 +0800\n')
+        self.assertNotIn('+0800', git_out)
+        self.assertIn('2026 +0000', git_out)
+        self.assertIn('1766677512 +0000', git_out)
+
 
 if __name__ == '__main__':
     unittest.main()
