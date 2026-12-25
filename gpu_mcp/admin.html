@@ -127,12 +127,12 @@ th{color:var(--mut);font-weight:600;font-size:11px}
         </select>
       </label>
       <div class="fld">
-        <span>允许该对端调用的引擎</span>
+        <span>允许该对端调用的能力（勾选 <b>sandbox</b> 即可在内核沙箱中运行脚本与测试）</span>
         <div class="checks" id="peerModules"></div>
       </div>
       <div class="checks" style="margin-bottom:10px">
         <label><input type="checkbox" id="peerEnabled" checked> 启用对端</label>
-        <label><input type="checkbox" id="peerScripts"> 允许内核沙箱 &amp; 引擎脚本 (Sandbox/Godot/Blender/UE)</label>
+        <label title="仅控制 Godot / Blender / UE 桌面引擎内的自定义脚本权限；与 sandbox 内核沙箱完全独立"><input type="checkbox" id="peerScripts"> 允许桌面引擎脚本 (Godot / Blender / UE)</label>
       </div>
       <label class="fld"><span>Bearer Token（留空自动生成 64 位随机十六进制）</span><input type="text" id="peerToken" placeholder="自动生成"></label>
       <button class="btn primary" id="btnSavePeer">保存并立即生效监听</button>
@@ -240,7 +240,7 @@ th{color:var(--mut);font-weight:600;font-size:11px}
       <label class="fld"><span>Unity-LocalGpu.exe</span><input type="text" id="eUnity"></label>
       <label class="fld"><span>unity-cli-local-gpu.exe</span><input type="text" id="eUnityCli"></label>
       <label class="fld"><span>VRoidStudio-LocalGpu.exe</span><input type="text" id="eVroid"></label>
-      <label class="fld"><span>内核沙箱 Python 路径（留空自动使用当前 Python，只读挂载）</span><input type="text" id="eSandboxPy" placeholder="自动检测"></label>
+      <label class="fld"><span>内核沙箱 Python 路径（留空自动用当前 Python，可指向项目 venv） <button class="btn" id="btnPickPy" type="button" style="padding:2px 8px;margin-left:6px;font-size:11px">📁 选择文件</button></span><input type="text" id="eSandboxPy" placeholder="自动检测"></label>
       <label class="fld"><span>最大渲染并发数（留空按 RAM+VRAM 自动调度）</span><input type="number" id="eConc" min="1" max="32" placeholder="自动"></label>
     </div>
     <div class="checks" style="margin:10px 0 14px">
@@ -373,7 +373,7 @@ function render(){
     box.style.flexDirection = 'column'; box.style.alignItems = 'stretch';
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <div><strong>${esc(peer.name)}</strong> <span class="pill ${peer.enabled?'ok':'bad'}">${esc(peer.network_type)}</span> <span class="pill">脚本/沙箱:${peer.allow_scripts?'开':'关'}</span></div>
+        <div><strong>${esc(peer.name)}</strong> <span class="pill ${peer.enabled?'ok':'bad'}">${esc(peer.network_type)}</span> <span class="pill">桌面引擎脚本:${peer.allow_scripts?'开':'关'}</span></div>
         <div class="actions">
           <button class="btn" data-edit-peer="${esc(peer.id)}">编辑</button>
           <button class="btn" data-rot-peer="${esc(peer.id)}">轮换 Token</button>
@@ -399,6 +399,7 @@ function render(){
           <span class="pill acc mono">${esc(d.id)}</span>
           <span class="pill btn-pill ${d.read_only?'warn':'ok'}" data-toggle-ro="${esc(d.id)}" title="点击切换读写/只读">${d.read_only?'只读':'读写'}</span>
           <span class="pill btn-pill ${d.allow_scripts?'ok':''}" data-toggle-sc="${esc(d.id)}" title="点击开关沙箱脚本">脚本:${d.allow_scripts?'开':'关'}</span>
+          ${d.read_only ? '' : `<span class="pill btn-pill ${d.allow_git_pull!==false?'ok':''}" data-toggle-git="${esc(d.id)}" title="点击开关远端触发 git pull（仅快进，禁用仓库 hooks）">Git拉取:${d.allow_git_pull!==false?'开':'关'}</span>`}
           <span class="muted">对端: ${(d.allowed_peers||[]).map(esc).join(', ')}</span>
         </div>
         <div class="muted mono" style="margin-top:3px">${esc(d.path)}</div>
@@ -598,6 +599,20 @@ $('btnPickWfDir').onclick = async () => {
   finally{ btn.disabled = false; }
 };
 
+$('btnPickPy').onclick = async () => {
+  const btn = $('btnPickPy');
+  btn.disabled = true;
+  try{
+    const r = await api('/api/pick-file', {initial_path: $('eSandboxPy').value.trim()});
+    if(!r.cancelled && r.path){
+      $('eSandboxPy').value = r.path;
+      enginesDirty = true;
+      toast('已选 Python: ' + r.path + '，请点击底部「保存引擎配置」生效');
+    }
+  }catch(e){ toast(e.message, true); }
+  finally{ btn.disabled = false; }
+};
+
 $('btnSaveDir').onclick = async () => {
   try{
     const p = $('dirPath').value.trim();
@@ -747,6 +762,14 @@ document.body.addEventListener('click', async e => {
     const d = (STATE.allowed_dirs || []).find(x => x.id === tsc.dataset.toggleSc);
     if(!d) return;
     try{ const r = await api('/api/allowed-dirs/save', {...d, allow_scripts: !d.allow_scripts}); STATE = r.state; render(); toast(`已${r.allowed_dir.allow_scripts?'开启':'关闭'}沙箱脚本权限`); }
+    catch(err){ toast(err.message, true); }
+    return;
+  }
+  const tgit = e.target.closest('[data-toggle-git]');
+  if(tgit){
+    const d = (STATE.allowed_dirs || []).find(x => x.id === tgit.dataset.toggleGit);
+    if(!d) return;
+    try{ const r = await api('/api/allowed-dirs/save', {...d, allow_git_pull: !(d.allow_git_pull !== false)}); STATE = r.state; render(); toast(`已${r.allowed_dir.allow_git_pull?'开启':'关闭'} git pull 权限`); }
     catch(err){ toast(err.message, true); }
     return;
   }

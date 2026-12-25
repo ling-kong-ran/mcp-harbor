@@ -13,6 +13,7 @@ import pathlib
 import re
 import shutil
 import stat
+import subprocess
 import tarfile
 import tempfile
 import time
@@ -26,6 +27,8 @@ from gpu_mcp.sandbox import cleanup_workspace_sandbox
 
 WORKSPACE_ID_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
 SHA256_RE = re.compile(r'^[a-fA-F0-9]{64}$')
+GIT_REMOTE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+GIT_BRANCH_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$')
 RESERVED_WIN_RE = re.compile(r'^(con|nul|prn|aux|com[1-9]|lpt[1-9])(\.|$)', re.I)
 MAX_ARCHIVE_ENTRY_BYTES = 512 * 1024 * 1024
 MAX_ARCHIVE_TOTAL_BYTES = 32 * 1024 ** 3
@@ -228,17 +231,20 @@ class WorkspaceManager:
             if not p.is_dir() or p.is_symlink() or (getattr(p.lstat(), 'st_file_attributes', 0) & 0x400):
                 raise ValueError(f'Approved directory "{wid}" is unavailable on host.')
             root = p.resolve()
-            peer_scripts = bool((peer or {}).get('allow_scripts', True if peer is None else False))
+            peer_has_sandbox = True if peer is None else ('sandbox' in (peer.get('allowed_modules') or []))
+            read_only = bool(approved.get('read_only', False))
             meta = {
                 'id': wid,
                 'peer_id': ns,
                 'root': str(root),
                 'approved_dir': True,
-                'read_only': bool(approved.get('read_only', False)),
-                # On admin-approved host directories, allow_scripts authorizes kernel-sandboxed scripts ONLY,
-                # never unsandboxed host-user Godot/Unreal/Blender scripts.
+                'read_only': read_only,
+                # On admin-approved host directories, only kernel-sandboxed scripts are allowed (when
+                # peer has `sandbox` enabled and the directory permits scripts), never unsandboxed
+                # host-user Godot/Unreal/Blender scripts.
                 'allow_scripts': False,
-                'allow_sandbox_scripts': bool(peer_scripts and approved.get('allow_scripts', True)),
+                'allow_sandbox_scripts': bool(peer_has_sandbox and approved.get('allow_scripts', True)),
+                'allow_git_pull': False if read_only else bool(approved.get('allow_git_pull', True)),
             }
             return meta, root
 
@@ -247,15 +253,16 @@ class WorkspaceManager:
         if touch:
             self._touch(root)
 
-        peer_scripts = bool((peer or {}).get('allow_scripts', True if peer is None else False))
+        peer_has_sandbox = True if peer is None else ('sandbox' in (peer.get('allowed_modules') or []))
+        peer_engine_scripts = bool((peer or {}).get('allow_scripts', True if peer is None else False))
         meta = {
             'id': wid,
             'peer_id': ns,
             'root': str(root),
             'approved_dir': False,
             'read_only': False,
-            'allow_scripts': peer_scripts,
-            'allow_sandbox_scripts': peer_scripts,
+            'allow_scripts': peer_engine_scripts,
+            'allow_sandbox_scripts': peer_has_sandbox,
         }
         return meta, root
 
@@ -319,11 +326,14 @@ class WorkspaceManager:
                 p = pathlib.Path(d.get('path', ''))
                 if not p.is_dir() or p.is_symlink():
                     continue
+                peer_has_sandbox = True if peer is None else ('sandbox' in (peer.get('allowed_modules') or []))
+                ro = bool(d.get('read_only', False))
                 rows.append({
                     'workspace_id': d['id'],
                     'kind': 'approved_dir',
-                    'read_only': bool(d.get('read_only', False)),
-                    'allow_scripts': bool((peer or {}).get('allow_scripts', False) and d.get('allow_scripts', True)),
+                    'read_only': ro,
+                    'allow_scripts': bool(peer_has_sandbox and d.get('allow_scripts', True)),
+                    'allow_git_pull': False if ro else bool(d.get('allow_git_pull', True)),
                 })
         return rows
 
@@ -484,6 +494,96 @@ class WorkspaceManager:
                     tmp.unlink(missing_ok=True)
                 written.append({'path': rel, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()})
             return {'workspace_id': wid, 'written': written}
+
+    def git_pull(self, workspace_id, *, remote='origin', branch=None, peer=None):
+        """Safely fast-forward pull a server-approved Git directory (repo hooks & fsmonitor disabled)."""
+        ws, root = self.ensure(workspace_id, peer=peer)
+        if not ws.get('approved_dir'):
+            raise ValueError('git_pull is only available on server-approved Git directories.')
+        if ws.get('read_only'):
+            raise ValueError(f'Workspace "{ws["id"]}" is read-only.')
+        if not ws.get('allow_git_pull', False):
+            raise ValueError(f'git_pull is disabled for approved directory "{ws["id"]}".')
+        if not (root / '.git').exists():
+            raise ValueError(f'Approved directory "{ws["id"]}" is not a Git repository.')
+
+        rem = str(remote or 'origin').strip()
+        if not GIT_REMOTE_RE.fullmatch(rem):
+            raise ValueError('Invalid Git remote name.')
+        br = None
+        if branch is not None and str(branch).strip():
+            br = str(branch).strip()
+            if not GIT_BRANCH_RE.fullmatch(br) or '..' in br or br.endswith(('/', '.', '.lock')):
+                raise ValueError('Invalid Git branch name.')
+
+        git_exe = shutil.which('git')
+        if not git_exe:
+            raise ValueError('git executable is not installed on this host.')
+
+        with self.scheduler.operation(root, busy_timeout=30):
+            with tempfile.TemporaryDirectory(prefix='gpumcp-nohooks-') as empty_hooks:
+                env = dict(os.environ)
+                env['GIT_TERMINAL_PROMPT'] = '0'
+                env['GCM_INTERACTIVE'] = 'never'
+                env['LC_ALL'] = 'C'
+
+                def _run_git(*gargs, timeout=120):
+                    # Disable repository-controlled hooks, fsmonitor, and local file:// protocol.
+                    cmd = [
+                        git_exe,
+                        '-c', f'core.hooksPath={empty_hooks}',
+                        '-c', 'core.fsmonitor=false',
+                        '-c', 'protocol.file.allow=never',
+                        *gargs,
+                    ]
+                    return subprocess.run(
+                        cmd, cwd=root, env=env,
+                        capture_output=True, text=True, encoding='utf-8', errors='replace',
+                        timeout=timeout, creationflags=0x08000000 if os.name == 'nt' else 0,
+                    )
+
+                before_p = _run_git('rev-parse', '--short=12', 'HEAD', timeout=10)
+                before_sha = before_p.stdout.strip() if before_p.returncode == 0 else ''
+
+                fetch_p = _run_git('fetch', '--prune', '--no-recurse-submodules', '--', rem, timeout=120)
+                if fetch_p.returncode != 0:
+                    err = redact_text((fetch_p.stderr or fetch_p.stdout or 'git fetch failed.').strip())[:800]
+                    raise ValueError(f'git fetch failed: {err}')
+
+                if br is not None:
+                    co_p = _run_git('checkout', '--', br, timeout=60)
+                    if co_p.returncode != 0:
+                        # Try creating local tracking branch from remote/<br>
+                        co2 = _run_git('checkout', '-B', br, f'{rem}/{br}', timeout=60)
+                        if co2.returncode != 0:
+                            err = redact_text((co2.stderr or co_p.stderr or 'git checkout failed.').strip())[:800]
+                            raise ValueError(f'git checkout failed: {err}')
+
+                pull_args = ['pull', '--ff-only', '--no-recurse-submodules', '--', rem]
+                if br is not None:
+                    pull_args.append(br)
+                pull_p = _run_git(*pull_args, timeout=120)
+                if pull_p.returncode != 0:
+                    err = redact_text((pull_p.stderr or pull_p.stdout or 'git pull --ff-only failed.').strip())[:800]
+                    raise ValueError(f'git pull failed: {err}')
+
+                after_p = _run_git('rev-parse', '--short=12', 'HEAD', timeout=10)
+                after_sha = after_p.stdout.strip() if after_p.returncode == 0 else ''
+                cur_br_p = _run_git('rev-parse', '--abbrev-ref', 'HEAD', timeout=10)
+                cur_br = cur_br_p.stdout.strip() if cur_br_p.returncode == 0 else (br or '')
+                subj_p = _run_git('log', '-1', '--pretty=%s', timeout=10)
+                subj = redact_text(subj_p.stdout.strip())[:240] if subj_p.returncode == 0 else ''
+                summary = redact_text((pull_p.stdout or '').strip())[-2000:]
+                return {
+                    'workspace_id': ws['id'],
+                    'remote': rem,
+                    'branch': cur_br,
+                    'before_commit': before_sha,
+                    'after_commit': after_sha,
+                    'updated': bool(after_sha and after_sha != before_sha),
+                    'subject': subj,
+                    'summary': summary,
+                }
 
     def prepare_download(self, workspace_id, rel_path, *, peer=None):
         _, root = self.ensure(workspace_id, peer=peer)

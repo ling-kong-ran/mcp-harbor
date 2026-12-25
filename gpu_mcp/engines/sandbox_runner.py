@@ -9,6 +9,7 @@ import locale
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -125,6 +126,53 @@ def _resolve_shell_runtime():
     return {'exe': pathlib.Path(sh_exe), 'kind': 'sh', 'runtime_dirs': []}
 
 
+def _parse_cmd_shorthand(cmd_str):
+    """Parse concise `cmd` shorthand (e.g. 'pytest -q', 'python foo.py', 'python -m unittest')
+    into strict (runtime, code, script, module, args)."""
+    if not isinstance(cmd_str, str) or not (1 <= len(cmd_str.strip()) <= 64 * 1024) or '\x00' in cmd_str:
+        raise ValueError('cmd must be a non-empty string <= 64 KB.')
+    raw = cmd_str.strip()
+    if '\n' in raw or '\r' in raw or any(op in raw for op in ('|', '&&', '||', ';', '>', '<', '$(')):
+        return 'shell', raw, None, None, []
+    try:
+        tokens = shlex.split(raw, posix=(os.name != 'nt'))
+    except ValueError:
+        return 'shell', raw, None, None, []
+    if not tokens:
+        raise ValueError('cmd cannot be empty.')
+    if os.name == 'nt':
+        tokens = [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ('"', "'") else t for t in tokens]
+    head = tokens[0].lower()
+    head_stem = pathlib.PurePath(head).name
+    if head_stem.endswith('.exe'):
+        head_stem = head_stem[:-4]
+
+    if head_stem in ('pytest', 'unittest'):
+        return 'python', None, None, head_stem, tokens[1:]
+
+    if head_stem in ('python', 'python3', 'py'):
+        rest = tokens[1:]
+        if not rest:
+            raise ValueError('python cmd requires a script path, -m module, or -c code.')
+        if rest[0] == '-m':
+            if len(rest) < 2:
+                raise ValueError('python -m requires a module name.')
+            return 'python', None, None, rest[1], rest[2:]
+        if rest[0] == '-c':
+            if len(rest) < 2:
+                raise ValueError('python -c requires inline code.')
+            return 'python', rest[1], None, None, rest[2:]
+        if rest[0].startswith('-'):
+            raise ValueError(f'Unsupported python flag in cmd shorthand: {rest[0]} (use -m, -c, or script path).')
+        return 'python', None, rest[0].replace('\\', '/'), None, rest[1:]
+
+    if head.endswith('.py'):
+        return 'python', None, tokens[0].replace('\\', '/'), None, tokens[1:]
+    if (os.name == 'nt' and head.endswith('.ps1')) or (os.name != 'nt' and head.endswith('.sh')):
+        return 'shell', None, tokens[0].replace('\\', '/'), None, tokens[1:]
+    return 'shell', raw, None, None, []
+
+
 def _validate_args(value):
     if value is None:
         return []
@@ -215,21 +263,26 @@ class SandboxEngine:
             ),
         }
 
-    def queue_run(self, workspace_id, *, runtime='python', code=None, script=None, module=None,
+    def queue_run(self, workspace_id, *, runtime='python', cmd=None, code=None, script=None, module=None,
                   args=None, subdir=None, output_paths=None, env=None, timeout_seconds=300,
                   request_id=None, peer=None):
         ws, root = self.workspaces.resolve(workspace_id, peer=peer)
-        if not ws.get('allow_sandbox_scripts', ws.get('allow_scripts', False)):
+        if not ws.get('allow_sandbox_scripts', False):
             raise ValueError('Sandbox script execution is disabled for this peer or workspace.')
         backend = detect_sandbox_backend()
         if not backend:
             raise ValueError('No OS kernel sandbox backend is available on this host.')
+
+        sources = [x is not None for x in (cmd, code, script, module)]
+        if sum(sources) != 1:
+            raise ValueError('Provide exactly one of: cmd, code, script, or module.')
+
+        if cmd is not None:
+            runtime, code, script, module, cmd_args = _parse_cmd_shorthand(cmd)
+            args = cmd_args + (_validate_args(args) if args else [])
+
         if runtime not in ('python', 'shell'):
             raise ValueError('runtime must be "python" or "shell".')
-
-        sources = [x is not None for x in (code, script, module)]
-        if sum(sources) != 1:
-            raise ValueError('Provide exactly one of: code, script, or module.')
         if module is not None:
             if runtime != 'python':
                 raise ValueError('module is only supported with runtime="python".')

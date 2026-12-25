@@ -129,14 +129,15 @@ ENGINE_DOCS = {
         },
     },
     'sandbox': {
-        'summary': 'Cross-platform OS kernel sandbox (Windows AppContainer / Linux bwrap+Landlock / macOS Seatbelt): run arbitrary Python or Shell scripts strictly inside approved workspaces with zero network access (async -> gpu_job).',
+        'summary': 'Cross-platform OS kernel sandbox (zero network, directory-confined): run tests or arbitrary Python/Shell scripts in workspaces or server-approved dirs (async -> gpu_job).',
         'actions': {
             'info': {'description': 'Inspect kernel sandbox readiness and available runtimes (python/shell).', 'arguments': {}},
             'run': {
-                'description': 'Run arbitrary inline code, workspace script (.py/.ps1/.sh), or Python module (e.g. pytest/unittest) inside OS kernel isolation (requires allow_scripts).',
+                'description': 'Run a simple command (e.g. cmd="pytest -q" or cmd="python train.py") OR explicit code/script/module inside OS kernel isolation.',
                 'arguments': {
-                    'runtime': 'python|shell (default python)',
-                    'code': 'str (<= 256 KB, mutually exclusive with script/module)',
+                    'cmd': 'str (recommended shorthand, e.g. "pytest -q", "python tests/run.py", "python -m unittest", or shell command; mutually exclusive with code/script/module)',
+                    'runtime': 'python|shell (default python; auto-detected when using cmd)',
+                    'code': 'str (<= 256 KB inline Python or Shell code)',
                     'script': 'str (workspace-relative .py/.ps1/.sh)',
                     'module': 'str (Python -m module, e.g. pytest or unittest)',
                     'args': 'str[]? (<= 128 args)',
@@ -156,6 +157,7 @@ WORKSPACE_DOC = {
     'read': {'path': 'str (required)'},
     'write': {'files': '[{path, content}] (1..20 UTF-8 files <= 256 KB each, required)'},
     'extract': {'archive_path': 'str (required)', 'destination': 'str (required)', 'strip_components': 'int (0..8)?', 'expected_sha256': '64-hex?'},
+    'git_pull': {'remote': 'str (default origin)?', 'branch': 'str?'},
     'delete': {},
 }
 
@@ -282,11 +284,11 @@ def _build_compact_tools(active_modules, default_workspace='default'):
     if mods & WORKSPACE_MODULES:
         tools.append(_t(
             'gpu_workspace',
-            'Manage server-side ephemeral workspaces (auto-created on demand): list, files, read, write (small text files), extract (zip/tar), or delete.',
+            'Manage workspaces & approved dirs: list, files, read, write, extract, git_pull (fast-forward approved Git repo), or delete.',
             {
-                'action': {'type': 'string', 'enum': ['list', 'files', 'read', 'write', 'extract', 'delete']},
+                'action': {'type': 'string', 'enum': ['list', 'files', 'read', 'write', 'extract', 'git_pull', 'delete']},
                 'workspace_id': {'type': 'string', 'description': ws_hint},
-                'arguments': {'type': 'object', 'description': 'Action-specific params (e.g. path, prefix, files, archive_path, destination).'},
+                'arguments': {'type': 'object', 'description': 'Action-specific params (e.g. path, prefix, files, archive_path, destination, remote, branch).'},
             },
             ['action'],
             readonly=False,
@@ -320,6 +322,7 @@ def _build_flat_tools(active_modules, default_workspace='default'):
         tools.append(_t('workspace_read', 'Read a UTF-8 text file (<= 256 KB) with host metadata redacted.', {**pp, 'path': STR}, [*pr, 'path'], readonly=True))
         tools.append(_t('workspace_write', 'Atomically write 1..20 small UTF-8 text files (<= 256 KB each).', {**pp, 'files': {'type': 'array', 'items': {'type': 'object', 'properties': {'path': STR, 'content': STR}, 'required': ['path', 'content'], 'additionalProperties': False}}}, [*pr, 'files'], readonly=False))
         tools.append(_t('workspace_extract', 'Extract a synced zip/tar archive into a new folder inside the workspace.', {**pp, 'archive_path': STR, 'destination': STR, 'strip_components': INT, 'expected_sha256': STR}, [*pr, 'archive_path', 'destination'], readonly=False))
+        tools.append(_t('workspace_git_pull', 'Fast-forward git pull a server-approved Git directory (repo hooks disabled).', {**pp, 'remote': STR, 'branch': STR}, pr, readonly=False))
         tools.append(_t('workspace_delete', 'Delete an ephemeral server workspace to free disk space.', {**pp}, pr, readonly=False, destructive=True))
 
     if 'comfyui' in mods:
@@ -352,8 +355,9 @@ def _build_flat_tools(active_modules, default_workspace='default'):
 
     if 'sandbox' in mods:
         tools.append(_t('sandbox_info', 'Check OS kernel sandbox readiness and available script runtimes.', readonly=True))
-        tools.append(_t('sandbox_run', 'Run an arbitrary Python or Shell script inside OS kernel filesystem+network isolation.', {
+        tools.append(_t('sandbox_run', 'Run a command (e.g. cmd="pytest -q") or Python/Shell script inside OS kernel filesystem+network isolation.', {
             **pp,
+            'cmd': STR,
             'runtime': {'type': 'string', 'enum': ['python', 'shell']},
             'code': STR,
             'script': STR,
@@ -500,6 +504,7 @@ def _dispatch_engine_action(runtime, peer, engine, action, project_id, args, req
             return runtime.sandbox.queue_run(
                 project_id,
                 runtime=args.get('runtime', 'python'),
+                cmd=args.get('cmd'),
                 code=args.get('code'),
                 script=args.get('script'),
                 module=args.get('module'),
@@ -621,9 +626,13 @@ def dispatch_tool(runtime, peer, active_modules, default_workspace, name, argume
                     wid, sub['archive_path'], sub['destination'],
                     sub.get('strip_components', 0), sub.get('expected_sha256'), peer=peer,
                 ))
+            if act == 'git_pull':
+                return _ok_mcp(runtime.workspaces.git_pull(
+                    wid, remote=sub.get('remote', 'origin'), branch=sub.get('branch'), peer=peer,
+                ))
             if act == 'delete':
                 return _ok_mcp(runtime.workspaces.delete_workspace(wid, peer=peer))
-            raise ValueError('action must be list, files, read, write, extract, or delete.')
+            raise ValueError('action must be list, files, read, write, extract, git_pull, or delete.')
 
         if name in ('gpu_artifact', 'artifact_info'):
             return _artifact_reply(runtime, peer, args)
@@ -653,6 +662,8 @@ def dispatch_tool(runtime, peer, active_modules, default_workspace, name, argume
             return _ok_mcp(runtime.workspaces.write_text_files(resolve_ws(), args['files'], peer=peer))
         if name == 'workspace_extract':
             return _ok_mcp(runtime.workspaces.extract_archive(resolve_ws(), args['archive_path'], args['destination'], args.get('strip_components', 0), args.get('expected_sha256'), peer=peer))
+        if name == 'workspace_git_pull':
+            return _ok_mcp(runtime.workspaces.git_pull(resolve_ws(), remote=args.get('remote', 'origin'), branch=args.get('branch'), peer=peer))
         if name == 'workspace_delete':
             return _ok_mcp(runtime.workspaces.delete_workspace(resolve_ws(), peer=peer))
 

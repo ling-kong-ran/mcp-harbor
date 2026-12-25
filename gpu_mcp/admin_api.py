@@ -141,6 +141,88 @@ def pick_directory_native(initial_dir=None, *, timeout=180):
     raise ValueError('No desktop folder picker available on this host (install zenity/kdialog or type path directly).')
 
 
+def pick_file_native(initial_path=None, *, title='选择可执行文件', timeout=180):
+    """Open the OS native file picker (for selecting python.exe / engine executables)."""
+    init_dir = ''
+    if isinstance(initial_path, str) and initial_path.strip():
+        try:
+            ip = pathlib.Path(initial_path.strip())
+            cand = ip if ip.is_dir() else ip.parent
+            if cand.is_dir():
+                init_dir = str(cand.resolve())
+        except OSError:
+            pass
+
+    if os.name == 'nt':
+        ps_script = (
+            "$ErrorActionPreference = 'Stop'\n"
+            "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\n"
+            "Add-Type -AssemblyName System.Windows.Forms\n"
+            "Add-Type -AssemblyName System.Drawing\n"
+            "$dlg = New-Object System.Windows.Forms.OpenFileDialog\n"
+            "$owner = New-Object System.Windows.Forms.Form\n"
+            "try {\n"
+            "  $dlg.Title = '选择 Python 或引擎可执行文件'\n"
+            "  $dlg.CheckFileExists = $true\n"
+            "  $dlg.Filter = 'Executable (*.exe)|*.exe|All files (*.*)|*.*'\n"
+            "  if ($env:GPU_MCP_PICK_INIT_B64) {\n"
+            "    $init = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:GPU_MCP_PICK_INIT_B64))\n"
+            "    if ($init -and (Test-Path -LiteralPath $init -PathType Container)) { $dlg.InitialDirectory = $init }\n"
+            "  }\n"
+            "  $owner.ShowInTaskbar = $false\n"
+            "  $owner.TopMost = $true\n"
+            "  $owner.StartPosition = 'CenterScreen'\n"
+            "  $owner.Size = New-Object System.Drawing.Size(1, 1)\n"
+            "  $owner.Opacity = 0\n"
+            "  $owner.Show()\n"
+            "  $owner.Activate()\n"
+            "  if ($dlg.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) {\n"
+            "    @{cancelled=$false; path=$dlg.FileName} | ConvertTo-Json -Compress\n"
+            "  } else {\n"
+            "    @{cancelled=$true} | ConvertTo-Json -Compress\n"
+            "  }\n"
+            "} finally {\n"
+            "  $dlg.Dispose()\n"
+            "  $owner.Dispose()\n"
+            "}\n"
+        )
+        env = dict(os.environ)
+        env['GPU_MCP_PICK_INIT_B64'] = base64.b64encode(init_dir.encode('utf-8')).decode('ascii') if init_dir else ''
+        proc = subprocess.run(
+            ['powershell.exe', '-NoProfile', '-STA', '-Command', ps_script],
+            capture_output=True, text=True, encoding='utf-8', errors='replace',
+            env=env, timeout=timeout, creationflags=0x08000000,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            raise ValueError('Could not open Windows file picker.')
+        res = json.loads(proc.stdout.strip().splitlines()[-1])
+        if res.get('cancelled') or not res.get('path'):
+            return None
+        return os.path.normpath(str(res['path']))
+
+    if sys.platform == 'darwin':
+        osa = 'POSIX path of (choose file with prompt "Select executable")'
+        proc = subprocess.run(
+            ['/usr/bin/osascript', '-e', osa],
+            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout,
+        )
+        return os.path.normpath(proc.stdout.strip()) if proc.returncode == 0 and proc.stdout.strip() else None
+
+    if shutil.which('zenity'):
+        cmd = ['zenity', '--file-selection', '--title=Select executable']
+        if init_dir:
+            cmd.append(f'--filename={init_dir}/')
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout)
+        return os.path.normpath(proc.stdout.strip()) if proc.returncode == 0 and proc.stdout.strip() else None
+    if shutil.which('kdialog'):
+        proc = subprocess.run(
+            ['kdialog', '--getopenfilename', init_dir or str(pathlib.Path.home())],
+            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=timeout,
+        )
+        return os.path.normpath(proc.stdout.strip()) if proc.returncode == 0 and proc.stdout.strip() else None
+    raise ValueError('No desktop file picker available on this host; type path directly.')
+
+
 def _open_directory_native(folder_path):
     target = pathlib.Path(folder_path).resolve()
     if not target.is_dir():
@@ -305,6 +387,17 @@ def make_admin_handler(runtime, server, session_token):
                         'name': pathlib.Path(chosen).name or chosen,
                         'suggested_id': _suggest_dir_id(chosen, existing_ids),
                     })
+
+                if self.path == '/api/pick-file':
+                    if not _PICK_DIR_LOCK.acquire(blocking=False):
+                        raise ValueError('File picker is already open; finish or cancel it first.')
+                    try:
+                        chosen = pick_file_native(body.get('initial_path'))
+                    finally:
+                        _PICK_DIR_LOCK.release()
+                    if not chosen:
+                        return self._send(200, {'cancelled': True})
+                    return self._send(200, {'cancelled': False, 'path': chosen})
 
                 if self.path == '/api/open-directory':
                     target_path = None

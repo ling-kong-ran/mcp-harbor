@@ -233,13 +233,15 @@ def validate_allowed_dir(entry, *, config_dir=None, data_dir=None):
             raise ValueError(f'Invalid peer id in allowed_peers: {pid}')
         if pid not in clean_peers:
             clean_peers.append(pid)
+    read_only = bool(entry.get('read_only', False))
     return {
         'id': did,
         'name': str(entry.get('name') or did)[:100],
         'path': _norm_local_path(str(resolved)),
         'allowed_peers': clean_peers,
-        'read_only': bool(entry.get('read_only', False)),
+        'read_only': read_only,
         'allow_scripts': bool(entry.get('allow_scripts', True)),
+        'allow_git_pull': False if read_only else bool(entry.get('allow_git_pull', True)),
         'enabled': bool(entry.get('enabled', True)),
     }
 

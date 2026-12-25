@@ -16,7 +16,7 @@ from gpu_mcp.capacity import ResourceScheduler
 from gpu_mcp.config import ConfigStore, validate_allowed_dir
 from gpu_mcp.engines.blender import BlenderEngine
 from gpu_mcp.engines.godot import GodotEngine
-from gpu_mcp.engines.sandbox_runner import SandboxEngine, _python_prefix_dir, resolve_python_runtime
+from gpu_mcp.engines.sandbox_runner import SandboxEngine, _parse_cmd_shorthand, _python_prefix_dir, resolve_python_runtime
 from gpu_mcp.engines.unity import UnityEngine
 from gpu_mcp.engines.unreal import UnrealEngine
 from gpu_mcp.engines.vroid import VroidEngine
@@ -56,6 +56,7 @@ class TestKernelSandboxAndApprovedDirs(unittest.TestCase):
         self.sandbox = SandboxEngine(self.store, self.ws, self.jobs, self.arts, self.sched)
         self.peer_a = {'id': 'peer-a', 'allow_scripts': True, 'allowed_modules': list(ALL_MODULES)}
         self.peer_b = {'id': 'peer-b', 'allow_scripts': False, 'allowed_modules': list(ALL_MODULES)}
+        self.peer_no_sb = {'id': 'peer-no-sb', 'allow_scripts': False, 'allowed_modules': [m for m in ALL_MODULES if m != 'sandbox']}
         self._cleanup_roots = []
 
     def tearDown(self):
@@ -206,10 +207,27 @@ class TestKernelSandboxAndApprovedDirs(unittest.TestCase):
                 un.session_action('shared-ro', 'start', peer=self.peer_a)
 
     def test_sandbox_validation_and_fail_closed_when_no_backend(self):
+        # Decoupled permissions: peer without 'sandbox' module is blocked, while peer WITH 'sandbox'
+        # and allow_scripts=False CAN queue sandbox runs (allow_scripts only gates Godot/Blender/UE).
         with self.assertRaises(ValueError):
-            self.sandbox.queue_run('ws1', code='print(1)', peer=self.peer_b)  # allow_scripts=False
+            self.sandbox.queue_run('ws1', code='print(1)', peer=self.peer_no_sb)
+        ws_b, _ = self.ws.ensure('ws1', peer=self.peer_b)
+        self.assertTrue(ws_b['allow_sandbox_scripts'])
+        self.assertFalse(ws_b['allow_scripts'])
+
+        # cmd shorthand parsing
+        self.assertEqual(_parse_cmd_shorthand('pytest -q tests/'), ('python', None, None, 'pytest', ['-q', 'tests/']))
+        self.assertEqual(_parse_cmd_shorthand('python -m unittest discover -s tests'), ('python', None, None, 'unittest', ['discover', '-s', 'tests']))
+        self.assertEqual(_parse_cmd_shorthand('python scripts/run.py --fast'), ('python', None, 'scripts/run.py', None, ['--fast']))
+        self.assertEqual(_parse_cmd_shorthand('python -c "print(42)"'), ('python', 'print(42)', None, None, []))
+        self.assertEqual(_parse_cmd_shorthand('Write-Output hi | Select-Object -First 1')[0], 'shell')
+        with self.assertRaises(ValueError):
+            _parse_cmd_shorthand('python -I -c "print(1)"')
+
         with self.assertRaises(ValueError):
             self.sandbox.queue_run('ws1', code='print(1)', script='a.py', peer=self.peer_a)
+        with self.assertRaises(ValueError):
+            self.sandbox.queue_run('ws1', cmd='pytest -q', code='print(1)', peer=self.peer_a)
         with self.assertRaises(ValueError):
             self.sandbox.queue_run('ws1', module='bad;name', peer=self.peer_a)
         for bad_env in ({'PATH': '/evil'}, {'LD_PRELOAD': '/evil.so'}, {'PYTHONPATH': '/x'}, {'HOME': '/x'}):
@@ -589,10 +607,73 @@ class TestKernelSandboxAndApprovedDirs(unittest.TestCase):
                 resp_bad = conn.getresponse()
                 self.assertEqual(resp_bad.status, 400)
                 resp_bad.read()
+
+                # File picker API
+                fake_py = picked / 'python.exe'
+                fake_py.write_bytes(b'MZ')
+                with mock.patch('gpu_mcp.admin_api.pick_file_native', return_value=str(fake_py)):
+                    conn.request('POST', '/api/pick-file', json.dumps({}), hdrs)
+                    rf = json.loads(conn.getresponse().read())
+                    self.assertFalse(rf['cancelled'])
+                    self.assertEqual(rf['path'], str(fake_py))
             conn.close()
         finally:
             srv.stop()
             rt.shutdown()
+
+    def test_git_pull_on_approved_dir_enforces_safety_flags(self):
+        # Ephemeral workspaces cannot run git_pull
+        with self.assertRaises(ValueError):
+            self.ws.git_pull('ephem-1', peer=self.peer_a)
+
+        test_parent = pathlib.Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory(prefix='.test-git-', dir=test_parent) as gtmp:
+            repo = pathlib.Path(gtmp) / 'myrepo'
+            (repo / '.git').mkdir(parents=True)
+            self.store.upsert_allowed_dir({
+                'id': 'myrepo', 'path': str(repo), 'allowed_peers': ['peer-a'],
+                'read_only': False, 'allow_scripts': True, 'allow_git_pull': True,
+            })
+            # Reject invalid remote / branch names
+            with self.assertRaises(ValueError):
+                self.ws.git_pull('myrepo', remote='-c', peer=self.peer_a)
+            with self.assertRaises(ValueError):
+                self.ws.git_pull('myrepo', branch='../evil', peer=self.peer_a)
+
+            seen_cmds = []
+            def _fake_run(cmd, **kw):
+                seen_cmds.append(cmd)
+                class _R:
+                    returncode = 0
+                    stderr = ''
+                    stdout = ''
+                r = _R()
+                if 'rev-parse' in cmd and '--short=12' in cmd:
+                    r.stdout = '111111111111\n' if len(seen_cmds) == 1 else '222222222222\n'
+                elif '--abbrev-ref' in cmd:
+                    r.stdout = 'main\n'
+                elif 'log' in cmd:
+                    r.stdout = 'feat: update from NVIDIA GeForce RTX 5090 D\n'
+                elif 'pull' in cmd:
+                    r.stdout = 'Fast-forward\n 1 file changed\n'
+                return r
+
+            with mock.patch('shutil.which', return_value='git'), mock.patch('subprocess.run', side_effect=_fake_run):
+                res = self.ws.git_pull('myrepo', branch='main', peer=self.peer_a)
+            self.assertTrue(res['updated'])
+            self.assertEqual(res['before_commit'], '111111111111')
+            self.assertEqual(res['after_commit'], '222222222222')
+            self.assertNotIn('5090 D', res['subject'])
+            self.assertTrue(any('core.fsmonitor=false' in c and 'protocol.file.allow=never' in c for c in seen_cmds))
+            self.assertTrue(any('--ff-only' in c and '--no-recurse-submodules' in c for c in seen_cmds))
+
+            # Disabling allow_git_pull blocks remote pull
+            self.store.upsert_allowed_dir({
+                'id': 'myrepo', 'path': str(repo), 'allowed_peers': ['peer-a'],
+                'read_only': False, 'allow_scripts': True, 'allow_git_pull': False,
+            })
+            with self.assertRaises(ValueError):
+                self.ws.git_pull('myrepo', peer=self.peer_a)
 
 
 if __name__ == '__main__':
