@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/hero.svg" alt="MCP Harbor v2 — Zero-Trust Local GPU MCP Server" width="100%" />
+<img src="https://cdn.jsdelivr.net/gh/ling-kong-ran/mcp-harbor@main/docs/assets/hero.svg?v=2" alt="MCP Harbor v2 — Zero-Trust Local GPU MCP Server" width="100%" />
 
 <br />
 
@@ -25,7 +25,7 @@
 
 ## 为什么选择 MCP Harbor？
 
-**MCP Harbor（v2）** 是一个**纯 Python 标准库、零第三方运行依赖**的单进程 GPU MCP 守护进程，专为**隔离虚拟机 / 远端 VPS 上的 AI Coding Agent（Claude Code、Cursor、Codex 等）**安全调用宿主机本地显卡算力与测试环境而打造：
+**MCP Harbor（v2）** 是一个**纯 Python 标准库、零第三方运行依赖**的单进程 GPU MCP 守护进程，专为 **隔离虚拟机 / 远端 VPS 上的 AI Coding Agent**（Claude Code、Cursor、Codex 等）安全调用宿主机本地显卡算力与测试环境而打造：
 
 | 核心特性 | 传统远程桥接方案 | **MCP Harbor v2** |
 | :--- | :--- | :--- |
@@ -43,7 +43,7 @@
 ## 动态工作流一览
 
 <div align="center">
-  <img src="docs/assets/terminal-demo.svg" alt="MCP Harbor Animated Workflow Demo" width="100%" />
+  <img src="https://cdn.jsdelivr.net/gh/ling-kong-ran/mcp-harbor@main/docs/assets/terminal-demo.svg?v=2" alt="MCP Harbor Animated Workflow Demo" width="100%" />
 </div>
 
 ---
@@ -51,7 +51,7 @@
 ## 架构与隔离链路
 
 <div align="center">
-  <img src="docs/assets/architecture.svg" alt="MCP Harbor Architecture and Security Boundary" width="100%" />
+  <img src="https://cdn.jsdelivr.net/gh/ling-kong-ran/mcp-harbor@main/docs/assets/architecture.svg?v=2" alt="MCP Harbor Architecture and Security Boundary" width="100%" />
 </div>
 
 ---

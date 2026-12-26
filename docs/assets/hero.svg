@@ -131,7 +131,8 @@
   </g>
 
   <!-- Right Live Topology Card -->
-  <g transform="translate(722, 34)" class="float-card">
+  <g transform="translate(722, 34)">
+  <g class="float-card">
     <rect x="0" y="0" width="430" height="272" rx="14" fill="#0a1120" fill-opacity="0.88" stroke="#1e293b" stroke-width="1.2"/>
     <text x="18" y="24" fill="#64748b" font-size="11" font-weight="700" letter-spacing="1.2" class="mono">LIVE ISOLATION TOPOLOGY</text>
     <circle cx="408" cy="20" r="4" fill="#38bdf8" class="dot-pulse"/>
@@ -159,7 +160,7 @@
       <animateMotion dur="2.1s" repeatCount="indefinite" path="M 150 166 C 150 184, 114 184, 114 202"/>
     </circle>
     <circle r="3.5" fill="#fbbf24" filter="url(#softGlow)">
-      <animateMotion dur="2.1s" begin="0.7s" repeatCount="indefinite" path="M 280 166 C 280 184, 316 184, 316 202"/>
+      <animateMotion dur="2.1s" begin="-0.7s" repeatCount="indefinite" path="M 280 166 C 280 184, 316 184, 316 202"/>
     </circle>
 
     <!-- Bottom Left: 6 GPU Engines -->
@@ -171,5 +172,6 @@
     <rect x="222" y="202" width="188" height="52" rx="9" fill="#1e180c" stroke="#fbbf24" stroke-opacity="0.65" stroke-width="1.2"/>
     <text x="316" y="223" text-anchor="middle" fill="#fef3c7" font-size="12.5" font-weight="700" class="sans">Kernel Sandbox + Deps</text>
     <text x="316" y="241" text-anchor="middle" fill="#fcd34d" font-size="9.2" class="mono">AppContainer · bwrap · Seatbelt</text>
+  </g>
   </g>
 </svg>
