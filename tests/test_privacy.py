@@ -44,15 +44,15 @@ class TestPrivacy(unittest.TestCase):
         user = os.environ.get('USERNAME') or os.environ.get('USER') or ''
         sample = (
             f'Host {host} user {user} ran on NVIDIA GeForce RTX 5090 D and AMD Ryzen 7 7800X3D '
-            r'at E:\code\orca-tools\secret.py from 100.64.10.1 / 10.203.73.1 '
+            r'at C:\Work\demo-app\secret.py from 100.64.10.1 / 10.0.0.1 '
             'zone Asia/Shanghai time 2026-12-25T13:30:00+08:00 Bearer abcdefgh12345678'
         )
         out = redact_text(sample)
         self.assertNotIn('5090', out)
         self.assertNotIn('7800X3D', out)
-        self.assertNotIn('E:\\code', out)
+        self.assertNotIn('C:\\Work', out)
         self.assertNotIn('100.64.10.1', out)
-        self.assertNotIn('10.203.73.1', out)
+        self.assertNotIn('10.0.0.1', out)
         self.assertNotIn('Asia/Shanghai', out)
         self.assertNotIn('abcdefgh12345678', out)
         self.assertIn('2026-12-25T05:30:00Z', out)

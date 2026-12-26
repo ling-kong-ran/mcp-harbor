@@ -95,11 +95,11 @@ class TestSyncAndWorkspace(unittest.TestCase):
 
     def test_inline_write_read_redaction_and_traversal_block(self):
         self.ws.write_text_files('demo', [
-            {'path': 'scripts/a.gd', 'content': 'print("RTX 5090 D on 10.203.73.1")'},
+            {'path': 'scripts/a.gd', 'content': 'print("RTX 5090 D on 10.0.0.1")'},
         ], peer=self.peer_a)
         rd = self.ws.read_text_file('demo', 'scripts/a.gd', peer=self.peer_a)
         self.assertNotIn('5090', rd['text'])
-        self.assertNotIn('10.203.73.1', rd['text'])
+        self.assertNotIn('10.0.0.1', rd['text'])
         self.assertEqual(rd['sha256'], hashlib.sha256(rd['text'].encode('utf-8')).hexdigest())
 
         with self.assertRaises(ValueError):

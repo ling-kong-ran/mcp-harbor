@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 430" width="1200" height="430" role="img" aria-label="MCP Harbor v2 Architecture and Security Boundary">
+  <defs>
+    <linearGradient id="archBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070b14"/>
+      <stop offset="100%" stop-color="#0d1527"/>
+    </linearGradient>
+    <pattern id="archDots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#1e293b" fill-opacity="0.75"/>
+    </pattern>
+    <filter id="archGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <style>
+      .sans { font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, Menlo, monospace; }
+      @keyframes stream { to { stroke-dashoffset: -32; } }
+      @keyframes borderGlow {
+        0%, 100% { stroke-opacity: 0.55; }
+        50% { stroke-opacity: 1; }
+      }
+      .wire { stroke-dasharray: 6 6; animation: stream 1.6s linear infinite; }
+      .pulse-border { animation: borderGlow 3s ease-in-out infinite; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="1196" height="426" rx="16" fill="url(#archBg)" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1196" height="426" rx="16" fill="url(#archDots)"/>
+
+  <!-- Header -->
+  <text x="34" y="38" fill="#e2e8f0" font-size="14" font-weight="700" letter-spacing="1.1" class="mono">ARCHITECTURE &amp; ZERO-TRUST ISOLATION FLOW</text>
+  <rect x="876" y="18" width="290" height="26" rx="13" fill="#0f172a" stroke="#334155"/>
+  <text x="1021" y="35" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="600" class="mono">ZERO PUBLIC BIND · PRIVATE TUNNEL ONLY</text>
+
+  <!-- COLUMN 1: Remote Clients -->
+  <g transform="translate(34, 72)">
+    <rect x="0" y="0" width="268" height="328" rx="14" fill="#0c1526" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.3"/>
+    <rect x="0" y="0" width="268" height="38" rx="14" fill="#0f213b"/>
+    <text x="134" y="24" text-anchor="middle" fill="#7dd3fc" font-size="12.5" font-weight="700" letter-spacing="0.6" class="mono">1. REMOTE CLIENTS</text>
+
+    <rect x="18" y="56" width="232" height="56" rx="9" fill="#09111f" stroke="#1e3a5f"/>
+    <text x="134" y="79" text-anchor="middle" fill="#f1f5f9" font-size="13" font-weight="700" class="sans">AI Coding Agents</text>
+    <text x="134" y="98" text-anchor="middle" fill="#94a3b8" font-size="11" class="mono">Claude Code · Cursor · Codex</text>
+
+    <rect x="18" y="126" width="232" height="56" rx="9" fill="#09111f" stroke="#1e3a5f"/>
+    <text x="134" y="149" text-anchor="middle" fill="#f1f5f9" font-size="13" font-weight="700" class="sans">Isolated VM / Linux VPS</text>
+    <text x="134" y="168" text-anchor="middle" fill="#94a3b8" font-size="11" class="mono">Tailscale · Private WireGuard</text>
+
+    <rect x="18" y="196" width="232" height="56" rx="9" fill="#09111f" stroke="#1e3a5f"/>
+    <text x="134" y="219" text-anchor="middle" fill="#f1f5f9" font-size="13" font-weight="700" class="sans">Compact MCP Discovery</text>
+    <text x="134" y="238" text-anchor="middle" fill="#7dd3fc" font-size="11" class="mono">6 Top Tools (~750 tokens)</text>
+
+    <rect x="18" y="266" width="232" height="46" rx="9" fill="#09111f" stroke="#1e3a5f"/>
+    <text x="134" y="286" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="600" class="sans">Zero-Base64 Binary Sync</text>
+    <text x="134" y="302" text-anchor="middle" fill="#94a3b8" font-size="10.5" class="mono">SHA-256 Incremental Push/Pull</text>
+  </g>
+
+  <!-- Animated Link: Col 1 -> Col 2 -->
+  <path d="M 302 236 L 408 236" fill="none" stroke="#38bdf8" stroke-width="2.2" class="wire"/>
+  <circle r="4.2" fill="#38bdf8" filter="url(#archGlow)">
+    <animateMotion dur="1.7s" repeatCount="indefinite" path="M 302 236 L 408 236"/>
+  </circle>
+  <circle r="3.2" fill="#818cf8" filter="url(#archGlow)">
+    <animateMotion dur="1.7s" begin="0.85s" repeatCount="indefinite" path="M 302 236 L 408 236"/>
+  </circle>
+  <rect x="314" y="206" width="82" height="20" rx="5" fill="#0f172a" stroke="#334155"/>
+  <text x="355" y="220" text-anchor="middle" fill="#7dd3fc" font-size="10" font-weight="600" class="mono">MCP / HTTP</text>
+
+  <!-- COLUMN 2: Zero-Trust Gateway -->
+  <g transform="translate(408, 72)">
+    <rect x="0" y="0" width="298" height="328" rx="14" fill="#11122a" stroke="#818cf8" stroke-width="1.6" class="pulse-border"/>
+    <rect x="0" y="0" width="298" height="38" rx="14" fill="#1d1b47"/>
+    <text x="149" y="24" text-anchor="middle" fill="#c7d2fe" font-size="12.5" font-weight="700" letter-spacing="0.6" class="mono">2. ZERO-TRUST GATEWAY</text>
+
+    <rect x="18" y="56" width="262" height="54" rx="9" fill="#0c0e21" stroke="#3730a3"/>
+    <text x="149" y="78" text-anchor="middle" fill="#eef2ff" font-size="13" font-weight="700" class="sans">Strict Peer Authentication</text>
+    <text x="149" y="97" text-anchor="middle" fill="#a5b4fc" font-size="10.5" class="mono">Exact Peer IP + Constant-Time Bearer</text>
+
+    <rect x="18" y="122" width="262" height="54" rx="9" fill="#0c0e21" stroke="#3730a3"/>
+    <text x="149" y="144" text-anchor="middle" fill="#eef2ff" font-size="13" font-weight="700" class="sans">Anti-Fingerprint &amp; Persona</text>
+    <text x="149" y="163" text-anchor="middle" fill="#a5b4fc" font-size="10.5" class="mono">Mask Host/IP/UUID · Spoof RTX 5090</text>
+
+    <rect x="18" y="188" width="262" height="54" rx="9" fill="#0c0e21" stroke="#3730a3"/>
+    <text x="149" y="210" text-anchor="middle" fill="#eef2ff" font-size="13" font-weight="700" class="sans">Artifact &amp; Metadata Scrubbing</text>
+    <text x="149" y="229" text-anchor="middle" fill="#a5b4fc" font-size="10.5" class="mono">Strip PNG/JPEG/WebP/GLB Host Info</text>
+
+    <rect x="18" y="254" width="262" height="56" rx="9" fill="#0c0e21" stroke="#3730a3"/>
+    <text x="149" y="276" text-anchor="middle" fill="#eef2ff" font-size="13" font-weight="700" class="sans">Isolated Workspaces &amp; Scheduler</text>
+    <text x="149" y="295" text-anchor="middle" fill="#a5b4fc" font-size="10.5" class="mono">Per-Peer Root · VRAM Gate · Auto-TTL</text>
+  </g>
+
+  <!-- Animated Fan-out Links: Col 2 -> Col 3 -->
+  <path d="M 706 168 C 756 168, 756 122, 804 122" fill="none" stroke="#34d399" stroke-width="2" class="wire"/>
+  <path d="M 706 236 L 804 236" fill="none" stroke="#38bdf8" stroke-width="2" class="wire"/>
+  <path d="M 706 304 C 756 304, 756 350, 804 350" fill="none" stroke="#c084fc" stroke-width="2" class="wire"/>
+
+  <circle r="4" fill="#34d399" filter="url(#archGlow)">
+    <animateMotion dur="2s" repeatCount="indefinite" path="M 706 168 C 756 168, 756 122, 804 122"/>
+  </circle>
+  <circle r="4" fill="#38bdf8" filter="url(#archGlow)">
+    <animateMotion dur="1.7s" begin="0.3s" repeatCount="indefinite" path="M 706 236 L 804 236"/>
+  </circle>
+  <circle r="4" fill="#c084fc" filter="url(#archGlow)">
+    <animateMotion dur="2s" begin="0.6s" repeatCount="indefinite" path="M 706 304 C 756 304, 756 350, 804 350"/>
+  </circle>
+
+  <!-- COLUMN 3: 3 Execution Lanes -->
+  <!-- Lane A: 6 GPU Engines -->
+  <g transform="translate(804, 72)">
+    <rect x="0" y="0" width="362" height="100" rx="12" fill="#091b18" stroke="#34d399" stroke-opacity="0.65" stroke-width="1.3"/>
+    <text x="18" y="27" fill="#6ee7b7" font-size="12" font-weight="700" letter-spacing="0.6" class="mono">LANE A · 6 GPU ENGINES</text>
+    <text x="18" y="54" fill="#ecfdf5" font-size="13.5" font-weight="700" class="sans">ComfyUI · Unreal 5 · Godot · Blender · Unity · VRoid</text>
+    <text x="18" y="78" fill="#94a3b8" font-size="11" class="mono">Outbound Firewall Blocked · Persistent Workers</text>
+  </g>
+
+  <!-- Lane B: Kernel Sandbox -->
+  <g transform="translate(804, 186)">
+    <rect x="0" y="0" width="362" height="100" rx="12" fill="#091727" stroke="#38bdf8" stroke-opacity="0.65" stroke-width="1.3"/>
+    <text x="18" y="27" fill="#7dd3fc" font-size="12" font-weight="700" letter-spacing="0.6" class="mono">LANE B · OS KERNEL SANDBOX (100% OFFLINE)</text>
+    <text x="18" y="54" fill="#f0f9ff" font-size="13.5" font-weight="700" class="sans">AppContainer · bwrap / Landlock · Seatbelt</text>
+    <text x="18" y="78" fill="#94a3b8" font-size="11" class="mono">RO .git/.venv/.m2 · Auto .venv + Node · Zero Net</text>
+  </g>
+
+  <!-- Lane C: Hardened Deps Installer -->
+  <g transform="translate(804, 300)">
+    <rect x="0" y="0" width="362" height="100" rx="12" fill="#181029" stroke="#c084fc" stroke-opacity="0.65" stroke-width="1.3"/>
+    <text x="18" y="27" fill="#d8b4fe" font-size="12" font-weight="700" letter-spacing="0.6" class="mono">LANE C · HARDENED DEPS &amp; SAFE GIT</text>
+    <text x="18" y="54" fill="#faf5ff" font-size="13" font-weight="700" class="sans">pip · uv · npm/pnpm/yarn · mvn · gradle · cargo · go</text>
+    <text x="18" y="78" fill="#94a3b8" font-size="11" class="mono">Official Registries Only · Wheel-Only · No gh</text>
+  </g>
+</svg>

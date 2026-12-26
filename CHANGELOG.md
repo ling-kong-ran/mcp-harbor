@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-26 — MCP Harbor v2.0.0
+
+- **全新零宿主机项目耦合架构（v2）**：宿主机不再需要预先登记业务项目，改为按对端隔离的受管临时工作区 + 管理员显式放行目录（`allowed_dirs`），默认采用 Compact 渐进发现模式（6 个顶层工具，节省 70%+ LLM 上下文 Token）。
+- **6 大 GPU 引擎 + 跨平台 OS 内核级沙箱（`sandbox`）**：集成 ComfyUI、Unreal Engine 5、Godot、Blender（持久化守护进程）、Unity、VRoid；新增 Windows AppContainer + Job Object、Linux `bwrap` / `unshare`+Landlock、macOS Seatbelt 四后端强制内核隔离（100% 断网，绝不降级裸跑）。
+- **全链路防指纹与设备伪装（`device_profile`）**：内存脱敏库覆盖响应/日志/下载，自动剥离 PNG/JPEG/WebP/GLB 元数据，支持 Admin UI 一键随机或自定义伪装设备型号与时区。
+- **受控多生态依赖安装与安全 Git（`gpu_workspace` `deps` / `git`）**：
+  - 支持 `pip` / `uv` / `npm` / `pnpm` / `yarn` / `mvn` / `gradle fetch` / `cargo fetch` / `go mod download` / `composer`，强制官方镜像源、Wheel-Only、`--ignore-scripts` 与清单/锁文件投毒审计；宿主机执行 `pip` 采用 `-I -S` + `sys.path_hooks` 彻底阻断导入工作区 `.venv` 代码并断言安装路径不逃逸 `.venv`。
+  - 沙箱运行时自动审计并挂载工作区 `.venv` 与 Node/缓存路径，内核级锁定 `.git` / `.venv` / `.m2` 只读；全链路严格封禁 `gh`（GitHub CLI）。
+- **清理文档与界面残留私网 IP**，全新重做带动态 SVG 拓扑与终端演示效果的 `README.md`。
+
 ## 2026-11-08 — 注册流程补充 / Toolkit 1.4.1
 
 - 账号授权页、远程登录交接、Agent 包和教程补充指纹浏览器经 VPS 代理出口访问 Claude 官方网站的流程；浏览器出口与 SSH/Tailscale 分别核实，代理和授权材料不写入计划。

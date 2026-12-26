@@ -73,7 +73,7 @@ class TestKernelSandboxAndApprovedDirs(unittest.TestCase):
         legacy_cfg.write_text(json.dumps({
             'data_dir': str(self.base / 'ldata'),
             'peers': [{
-                'id': 'p1', 'name': 'P1', 'peer_ip': '10.203.73.2', 'listen_ip': '10.203.73.1',
+                'id': 'p1', 'name': 'P1', 'peer_ip': '10.0.0.2', 'listen_ip': '10.0.0.1',
                 'network_type': 'private_wg', 'token': 'a' * 64,
                 'allowed_modules': ['comfyui', 'pytest'], 'allow_scripts': True, 'allow_tests': True, 'enabled': True,
             }],
@@ -91,7 +91,7 @@ class TestKernelSandboxAndApprovedDirs(unittest.TestCase):
             'version': 2,
             'data_dir': str(self.base / 'ldata2'),
             'peers': [{
-                'id': 'p2', 'name': 'P2', 'peer_ip': '10.203.73.3', 'listen_ip': '10.203.73.1',
+                'id': 'p2', 'name': 'P2', 'peer_ip': '10.0.0.3', 'listen_ip': '10.0.0.1',
                 'network_type': 'private_wg', 'token': 'b' * 64,
                 'allowed_modules': ['comfyui', 'sandbox'], 'allow_scripts': False, 'enabled': True,
             }],
@@ -106,7 +106,7 @@ class TestKernelSandboxAndApprovedDirs(unittest.TestCase):
             'version': 3,
             'data_dir': str(self.base / 'ldata3'),
             'peers': [{
-                'id': 'p3', 'name': 'P3', 'peer_ip': '10.203.73.4', 'listen_ip': '10.203.73.1',
+                'id': 'p3', 'name': 'P3', 'peer_ip': '10.0.0.4', 'listen_ip': '10.0.0.1',
                 'network_type': 'private_wg', 'token': 'c' * 64,
                 'allowed_modules': ['comfyui', 'sandbox'], 'allow_scripts': False, 'enabled': True,
             }],
@@ -633,7 +633,7 @@ class TestKernelSandboxAndApprovedDirs(unittest.TestCase):
 
             # Folder picker API + 1-click auto-id/auto-peers allowed-dirs save + open-directory guard
             rt.config_store.upsert_peer({
-                'id': 'peer-a', 'name': 'Peer A', 'peer_ip': '10.203.73.2', 'listen_ip': '10.203.73.1',
+                'id': 'peer-a', 'name': 'Peer A', 'peer_ip': '10.0.0.2', 'listen_ip': '10.0.0.1',
                 'network_type': 'private_wg', 'token': 'a' * 64, 'enabled': True,
             })
             test_parent = pathlib.Path(__file__).resolve().parent

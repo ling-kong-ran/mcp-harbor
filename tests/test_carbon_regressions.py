@@ -479,7 +479,7 @@ class TestCarbonRegressions(unittest.TestCase):
 
     # --- P1-1 / P1-2 / P1-4: Privacy redaction, data URI, JPEG/WebP/PNG sRGB stripping ---
     def test_p1_privacy_hardening(self):
-        txt = 'See file:///E:/code/orca-tools/app.py:42 on Intel(R) Core(TM) i9-14900K + NVIDIA L40S at 2026-12-25 13:30:00+08:00 (UTC+8)'
+        txt = 'See file:///C:/Work/demo-app/app.py:42 on Intel(R) Core(TM) i9-14900K + NVIDIA L40S at 2026-12-25 13:30:00+08:00 (UTC+8)'
         red = redact_text(txt)
         self.assertIn('[local-path]:42', red)
         self.assertNotIn('i9-14900K', red)
@@ -597,13 +597,13 @@ class TestCarbonRegressions(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.upsert_peer({
                 'id': 'bad-wg', 'name': 'Bad', 'peer_ip': '100.64.10.2',
-                'listen_ip': '10.203.73.1', 'network_type': 'private_wg',
+                'listen_ip': '10.0.0.1', 'network_type': 'private_wg',
             })
         p = self.store.upsert_peer({
-            'id': 'wg1', 'name': 'WG1', 'peer_ip': '10.203.73.2',
-            'listen_ip': '10.203.73.1', 'network_type': 'private_wg',
+            'id': 'wg1', 'name': 'WG1', 'peer_ip': '10.0.0.2',
+            'listen_ip': '10.0.0.1', 'network_type': 'private_wg',
         })
-        self.assertEqual(self.store.active_listen_ips(), ['10.203.73.1'])
+        self.assertEqual(self.store.active_listen_ips(), ['10.0.0.1'])
         self.store.delete_peer(p['id'])
         self.assertEqual(self.store.active_listen_ips(), [])
 

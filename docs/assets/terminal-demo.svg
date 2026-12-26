@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 392" width="1200" height="392" role="img" aria-label="MCP Harbor v2 Animated Workflow Demo">
+  <defs>
+    <linearGradient id="termBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0b101d"/>
+      <stop offset="100%" stop-color="#070a12"/>
+    </linearGradient>
+    <style>
+      .mono { font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, Menlo, monospace; }
+      @keyframes reveal1 {
+        0%, 3% { opacity: 0; transform: translateY(4px); }
+        7%, 94% { opacity: 1; transform: translateY(0); }
+        98%, 100% { opacity: 0; }
+      }
+      @keyframes reveal2 {
+        0%, 24% { opacity: 0; transform: translateY(4px); }
+        28%, 94% { opacity: 1; transform: translateY(0); }
+        98%, 100% { opacity: 0; }
+      }
+      @keyframes reveal3 {
+        0%, 48% { opacity: 0; transform: translateY(4px); }
+        52%, 94% { opacity: 1; transform: translateY(0); }
+        98%, 100% { opacity: 0; }
+      }
+      @keyframes reveal4 {
+        0%, 72% { opacity: 0; transform: translateY(4px); }
+        76%, 94% { opacity: 1; transform: translateY(0); }
+        98%, 100% { opacity: 0; }
+      }
+      @keyframes cursorBlink {
+        0%, 49% { opacity: 1; }
+        50%, 100% { opacity: 0; }
+      }
+      .s1 { animation: reveal1 14s ease-out infinite; }
+      .s2 { animation: reveal2 14s ease-out infinite; }
+      .s3 { animation: reveal3 14s ease-out infinite; }
+      .s4 { animation: reveal4 14s ease-out infinite; }
+      .cur { animation: cursorBlink 1s step-end infinite; }
+    </style>
+  </defs>
+
+  <!-- Window Frame -->
+  <rect x="2" y="2" width="1196" height="388" rx="14" fill="url(#termBg)" stroke="#1e293b" stroke-width="1.5"/>
+  <!-- Title Bar -->
+  <path d="M 16 2 L 1184 2 Q 1198 2 1198 16 L 1198 40 L 2 40 L 2 16 Q 2 2 16 2 Z" fill="#111827"/>
+  <line x1="2" y1="40" x2="1198" y2="40" stroke="#1e293b" stroke-width="1"/>
+  <circle cx="24" cy="21" r="6" fill="#ef4444"/>
+  <circle cx="44" cy="21" r="6" fill="#f59e0b"/>
+  <circle cx="64" cy="21" r="6" fill="#22c55e"/>
+  <text x="600" y="25" text-anchor="middle" fill="#94a3b8" font-size="12" font-weight="600" class="mono">remote-agent — mcp://harbor (compact mode · 6 tools · zero host projects)</text>
+
+  <!-- Step 1: Safe Dependency Install -->
+  <g class="s1" transform="translate(28, 68)">
+    <text x="0" y="0" fill="#38bdf8" font-size="13" font-weight="700" class="mono">❯</text>
+    <text x="18" y="0" fill="#e2e8f0" font-size="13" class="mono">gpu_workspace(action="deps", workspace_id="app", cmd="pip install -r requirements-dev.txt")</text>
+    <text x="18" y="22" fill="#34d399" font-size="12.5" class="mono">✓ Audited manifest · PyPI wheels only (--only-binary=:all:) · Host base Python isolated</text>
+    <text x="18" y="42" fill="#94a3b8" font-size="12.5" class="mono">  Installed 87 packages into .venv · pyvenv.cfg sanitized · .venv kernel-locked RO</text>
+  </g>
+
+  <!-- Step 2: Offline Kernel Sandbox Test -->
+  <g class="s2" transform="translate(28, 144)">
+    <text x="0" y="0" fill="#38bdf8" font-size="13" font-weight="700" class="mono">❯</text>
+    <text x="18" y="0" fill="#e2e8f0" font-size="13" class="mono">gpu_run(engine="sandbox", workspace_id="app", cmd="pytest -n auto")</text>
+    <text x="18" y="22" fill="#34d399" font-size="12.5" class="mono">✓ OS Kernel Sandbox (0 network · AppContainer / bwrap / Seatbelt) · Auto Python 3.11 .venv</text>
+    <text x="18" y="42" fill="#94a3b8" font-size="12.5" class="mono">  412 passed in 18.4s · Zero host path / IP / GPU UUID / timezone leakage</text>
+  </g>
+
+  <!-- Step 3: GPU Engine Render + Persona Spoof -->
+  <g class="s3" transform="translate(28, 220)">
+    <text x="0" y="0" fill="#38bdf8" font-size="13" font-weight="700" class="mono">❯</text>
+    <text x="18" y="0" fill="#e2e8f0" font-size="13" class="mono">gpu_run(engine="blender", action="render", workspace_id="app", scene="hero.blend")</text>
+    <text x="18" y="22" fill="#34d399" font-size="12.5" class="mono">✓ GPU Persona: NVIDIA GeForce RTX 5090 · Outbound blocked · EXIF/tEXt stripped</text>
+    <text x="18" y="42" fill="#94a3b8" font-size="12.5" class="mono">  Artifact ready: render_001.png (SHA-256 verified · zero-Base64 binary pull)</text>
+  </g>
+
+  <!-- Step 4: Security Policy Block -->
+  <g class="s4" transform="translate(28, 296)">
+    <text x="0" y="0" fill="#f87171" font-size="13" font-weight="700" class="mono">❯</text>
+    <text x="18" y="0" fill="#e2e8f0" font-size="13" class="mono">gpu_workspace(action="deps", workspace_id="app", cmd="gh pr list")</text>
+    <text x="18" y="22" fill="#f87171" font-size="12.5" font-weight="700" class="mono">✗ BLOCKED: gh (GitHub CLI) is strictly forbidden across deps, git &amp; kernel sandbox</text>
+  </g>
+
+  <!-- Status Footer -->
+  <line x1="2" y1="348" x2="1198" y2="348" stroke="#1e293b" stroke-width="1"/>
+  <text x="24" y="372" fill="#64748b" font-size="11.5" class="mono">STATUS: CONNECTED · PRIVATE TUNNEL · 47/47 SECURITY &amp; KERNEL TESTS PASSING</text>
+  <rect x="1164" y="360" width="9" height="15" rx="1.5" fill="#34d399" class="cur"/>
+</svg>

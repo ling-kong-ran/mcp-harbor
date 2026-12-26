@@ -543,7 +543,7 @@ class TestDepsInstaller(unittest.TestCase):
             with tempfile.TemporaryDirectory(prefix='.test-venv-ac-', dir=test_parent) as vtmp:
                 vdir = pathlib.Path(vtmp) / 'vproj'
                 (vdir / '.venv' / 'Lib' / 'site-packages').mkdir(parents=True)
-                (vdir / '.venv' / 'pyvenv.cfg').write_text('home = E:\\py314\n', encoding='utf-8')
+                (vdir / '.venv' / 'pyvenv.cfg').write_text('home = C:\\Python312\n', encoding='utf-8')
                 self._cleanup_roots.append(vdir)
                 self.store.upsert_allowed_dir({
                     'id': 'vproj', 'path': str(vdir), 'allowed_peers': ['peer-a'],

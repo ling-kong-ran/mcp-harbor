@@ -1,4 +1,4 @@
-# Developer Notes (`orca-tools` v2)
+# Developer Notes (MCP Harbor v2)
 
 - Core server (`gpu_mcp/`) and cross-platform client (`client/gpu_mcp_client.py`) use **Python 3.10+ standard library only** (zero third-party runtime dependencies).
 - Keep the remote boundary strictly private:

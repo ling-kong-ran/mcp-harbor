@@ -111,14 +111,14 @@ th{color:var(--mut);font-weight:600;font-size:11px}
     <div class="card">
       <h2>新增 / 编辑对端</h2>
       <div class="actions" style="margin-bottom:10px">
-        <button class="btn" id="btnPresetWin11">填入 Win11 VM 预设 (10.203.73.2)</button>
+        <button class="btn" id="btnPresetWin11">填入私网 VM 模板</button>
         <button class="btn" id="btnPresetTs">填入 Tailscale VPS 预设</button>
       </div>
       <label class="fld"><span>对端 ID</span><input type="text" id="peerId" placeholder="win11-vm"></label>
       <label class="fld"><span>名称</span><input type="text" id="peerName" placeholder="Win11 Private VM"></label>
       <div class="grid grid-2">
-        <label class="fld"><span>对端 IP (peer_ip)</span><input type="text" id="peerIp" placeholder="10.203.73.2"></label>
-        <label class="fld"><span>宿主机监听 IP (listen_ip)</span><input type="text" id="peerListen" placeholder="10.203.73.1"></label>
+        <label class="fld"><span>对端 IP (peer_ip)</span><input type="text" id="peerIp" placeholder="10.0.0.2"></label>
+        <label class="fld"><span>宿主机监听 IP (listen_ip)</span><input type="text" id="peerListen" placeholder="10.0.0.1"></label>
       </div>
       <label class="fld"><span>网络类型</span>
         <select id="peerNet">
@@ -529,8 +529,8 @@ $('btnPruneWs').onclick = async () => {
 };
 
 $('btnPresetWin11').onclick = () => {
-  $('peerId').value = 'win11-vm'; $('peerName').value = 'Win11 Private VM';
-  $('peerIp').value = '10.203.73.2'; $('peerListen').value = '10.203.73.1';
+  $('peerId').value = 'private-vm'; $('peerName').value = 'Private VM';
+  $('peerIp').value = ''; $('peerListen').value = '';
   $('peerNet').value = 'private_wg'; $('peerToken').value = '';
   $('peerScripts').checked = true;
   makeModuleChecks('peerModules', STATE.all_modules);

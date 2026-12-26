@@ -128,7 +128,7 @@ class GpuMcpClient:
     def __init__(self, base_url, token, *, modules=None, workspace=None, project=None, mode=None, enforce_linux_tailnet=True):
         parsed = urllib.parse.urlsplit(base_url.strip())
         if parsed.scheme != 'http' or not parsed.hostname or '@' in parsed.netloc:
-            raise ValueError('URL must be a literal private HTTP endpoint (e.g. http://10.203.73.1:18780).')
+            raise ValueError('URL must be a literal private HTTP endpoint (e.g. http://<HOST_PRIVATE_IP>:18780).')
         addr = ipaddress.IPv4Address(parsed.hostname)
         if not (addr.is_private or addr in TAILSCALE_NET or addr.is_loopback):
             raise ValueError('Refusing to send GPU MCP credentials to a public IP address.')
@@ -613,7 +613,7 @@ def _load_connection(args):
 def main():
     parser = argparse.ArgumentParser(description='GPU MCP v2 Cross-Platform Client (Stdio MCP Proxy & Sync CLI)')
     parser.add_argument('--config', default=None, help='Optional JSON file containing {url, token, modules?, workspace?, mode?}')
-    parser.add_argument('--url', default=None, help='Host GPU MCP endpoint (e.g. http://10.203.73.1:18780)')
+    parser.add_argument('--url', default=None, help='Host GPU MCP endpoint (e.g. http://<HOST_PRIVATE_IP>:18780)')
     parser.add_argument('--token', default=None, help='Peer Bearer token')
     parser.add_argument('--modules', default=None, help='Optional comma-separated module filter')
     parser.add_argument('--workspace', default=None, help='Default ephemeral workspace id (auto-created on server; default "default")')

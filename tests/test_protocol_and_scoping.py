@@ -19,8 +19,8 @@ class TestProtocolAndScoping(unittest.TestCase):
         self.peer = self.rt.config_store.upsert_peer({
             'id': 'win11-vm',
             'name': 'Win11 VM',
-            'peer_ip': '10.203.73.2',
-            'listen_ip': '10.203.73.1',
+            'peer_ip': '10.0.0.2',
+            'listen_ip': '10.0.0.1',
             'network_type': 'private_wg',
             'allowed_modules': list(ALL_MODULES),
             'allow_scripts': True,
@@ -28,8 +28,8 @@ class TestProtocolAndScoping(unittest.TestCase):
         self.limited_peer = self.rt.config_store.upsert_peer({
             'id': 'limited',
             'name': 'Limited',
-            'peer_ip': '10.203.73.9',
-            'listen_ip': '10.203.73.1',
+            'peer_ip': '10.0.0.9',
+            'listen_ip': '10.0.0.1',
             'network_type': 'private_wg',
             'allowed_modules': ['comfyui'],
         })

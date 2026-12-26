@@ -2,7 +2,7 @@
 
 Supports both:
 - Tailscale peers (100.64.0.0/10), verified against `tailscale status --json` with a 30s TTL cache.
-- Private WireGuard / Host-Only peers (e.g. Win11 VM 10.203.73.2 -> 10.203.73.1),
+- Private WireGuard / Host-Only peers (RFC 1918 private subnet),
   verified by exact bound interface + peer IP + constant-time Bearer token.
 """
 import hmac
