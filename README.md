@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://cdn.jsdelivr.net/gh/ling-kong-ran/mcp-harbor@main/docs/assets/hero.svg?v=2" alt="MCP Harbor v2 — Zero-Trust Local GPU MCP Server" width="100%" />
+<img src="https://cdn.jsdelivr.net/gh/ling-kong-ran/mcp-harbor@f0fe9d8/docs/assets/hero.svg" alt="MCP Harbor v2 — Zero-Trust Local GPU MCP Server" width="100%" />
 
 <br />
 
@@ -43,7 +43,7 @@
 ## 动态工作流一览
 
 <div align="center">
-  <img src="https://cdn.jsdelivr.net/gh/ling-kong-ran/mcp-harbor@main/docs/assets/terminal-demo.svg?v=2" alt="MCP Harbor Animated Workflow Demo" width="100%" />
+  <img src="https://cdn.jsdelivr.net/gh/ling-kong-ran/mcp-harbor@f0fe9d8/docs/assets/terminal-demo.svg" alt="MCP Harbor Animated Workflow Demo" width="100%" />
 </div>
 
 ---
@@ -51,7 +51,7 @@
 ## 架构与隔离链路
 
 <div align="center">
-  <img src="https://cdn.jsdelivr.net/gh/ling-kong-ran/mcp-harbor@main/docs/assets/architecture.svg?v=2" alt="MCP Harbor Architecture and Security Boundary" width="100%" />
+  <img src="https://cdn.jsdelivr.net/gh/ling-kong-ran/mcp-harbor@f0fe9d8/docs/assets/architecture.svg" alt="MCP Harbor Architecture and Security Boundary" width="100%" />
 </div>
 
 ---
