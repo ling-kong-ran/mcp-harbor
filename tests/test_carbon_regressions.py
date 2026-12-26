@@ -707,6 +707,139 @@ class TestCarbonRegressions(unittest.TestCase):
             srv.stop()
             rt.shutdown()
 
+    def test_high_load_resilience_egress_guard_tailscale_and_sddl_acl_fastpath(self):
+        import os
+        from gpu_mcp.process import EgressGuard, STRICT_BLOCKED_CIDRS, _FW_TIMEOUT
+        from gpu_mcp.network import _PROBE_TIMEOUT
+        from gpu_mcp.sandbox import _windows_has_exact_sid_ace
+
+        # 1) EgressGuard: single batched query covers multiple engines, tolerates TimeoutExpired within grace,
+        #    and strictly fails closed when firewall profile is disabled, rule is missing, grace expires, or invalidated!
+        fake_blender = self.base / 'blender-local-gpu.exe'
+        fake_godot = self.base / 'godot-local-gpu.exe'
+        fake_blender.write_bytes(b'MZ')
+        fake_godot.write_bytes(b'MZ')
+        self.store.update_engines({
+            'blender_executable': str(fake_blender),
+            'godot_executable': str(fake_godot),
+            'require_firewall': True,
+        })
+        guard = EgressGuard(self.store, ttl_seconds=180.0, stale_grace_seconds=300.0)
+        snap_ok = {
+            'profiles_ok': True,
+            'rules': {
+                'gpu mcp - blender - block external network': [(os.path.normcase(str(fake_blender.resolve())), STRICT_BLOCKED_CIDRS)],
+                'gpu mcp - godot - block external network': [(os.path.normcase(str(fake_godot.resolve())), STRICT_BLOCKED_CIDRS)],
+            },
+        }
+        calls = []
+        with mock.patch('gpu_mcp.process.os.name', 'nt'), \
+                mock.patch.object(guard, '_query_all_rules', side_effect=lambda: (calls.append(1), snap_ok)[1]):
+            self.assertTrue(guard.ready('blender'))
+            self.assertTrue(guard.ready('godot'))
+            self.assertEqual(len(calls), 1, 'Batched snapshot should serve both engines in 1 query')
+
+        # Transient TimeoutExpired within grace preserves verified snapshot instead of false failure
+        with mock.patch('gpu_mcp.process.os.name', 'nt'), \
+                mock.patch.object(guard, '_query_all_rules', return_value=_FW_TIMEOUT):
+            self.assertTrue(guard.ready('blender', force=True))
+            # Once grace expires -> strictly fails closed!
+            guard._verified_at -= 600.0
+            self.assertFalse(guard.ready('blender', force=True))
+
+        # Disabled firewall profile ALWAYS fails closed immediately (never reuses stale cache)
+        with mock.patch('gpu_mcp.process.os.name', 'nt'), \
+                mock.patch.object(guard, '_query_all_rules', return_value=snap_ok):
+            self.assertTrue(guard.ready('blender', force=True))
+        with mock.patch('gpu_mcp.process.os.name', 'nt'), \
+                mock.patch.object(guard, '_query_all_rules', return_value={'profiles_ok': False, 'rules': {}}):
+            self.assertFalse(guard.ready('blender', force=True))
+        # invalidate() wipes grace so immediate timeout fails closed
+        with mock.patch('gpu_mcp.process.os.name', 'nt'), \
+                mock.patch.object(guard, '_query_all_rules', return_value=snap_ok):
+            self.assertTrue(guard.ready('blender', force=True))
+        guard.invalidate()
+        neg_calls = []
+        with mock.patch('gpu_mcp.process.os.name', 'nt'), \
+                mock.patch.object(guard, '_query_all_rules', side_effect=lambda: (neg_calls.append(1), _FW_TIMEOUT)[1]):
+            self.assertFalse(guard.ready('blender'))
+            self.assertFalse(guard.ready('godot'))
+            self.assertEqual(len(neg_calls), 1, 'Ungraced timeout must negative-cache across engines instead of 5x30s')
+
+        # GpuMcpRuntime uses widened production defaults (60s Tailscale, 180s EgressGuard)
+        rt_defaults = GpuMcpRuntime(self.cfg_path)
+        try:
+            self.assertEqual(rt_defaults.ts_cache.ttl, 60.0)
+            self.assertEqual(rt_defaults.guard.ttl, 180.0)
+        finally:
+            rt_defaults.shutdown()
+
+        # 2) TailscaleCache: tolerates TimeoutExpired within grace, fails closed on real stopped backend or expired grace
+        ts = TailscaleCache(ttl_seconds=60.0, stale_grace_seconds=180.0)
+        with mock.patch.object(ts, '_probe', return_value=('100.64.10.1', frozenset({'100.64.10.2'}))):
+            self.assertTrue(ts.accepts('100.64.10.1', '100.64.10.2'))
+        with mock.patch.object(ts, '_probe', return_value=(_PROBE_TIMEOUT, frozenset())):
+            ts._expires_at = 0.0
+            self.assertTrue(ts.accepts('100.64.10.1', '100.64.10.2'))
+            # After grace expires -> strictly fails closed
+            ts._verified_at -= 300.0
+            ts._expires_at = 0.0
+            ts._last_probe_at = 0.0
+            self.assertFalse(ts.accepts('100.64.10.1', '100.64.10.2'))
+        # Real BackendState != Running (returns None, not _PROBE_TIMEOUT) -> immediate fail-closed!
+        # First verify 3s miss-reprobe debounce blocks immediate reprobe storms
+        debounce_calls = []
+        with mock.patch.object(ts, '_probe', side_effect=lambda: (debounce_calls.append(1), ('100.64.10.1', frozenset({'100.64.10.2'})))[1]):
+            self.assertFalse(ts.accepts('100.64.10.1', '100.64.10.2'))
+            self.assertEqual(len(debounce_calls), 0, '3s miss debounce must block immediate re-probe storm')
+        ts._expires_at = 0.0
+        ts._last_probe_at = 0.0
+        with mock.patch.object(ts, '_probe', return_value=('100.64.10.1', frozenset({'100.64.10.2'}))):
+            self.assertTrue(ts.accepts('100.64.10.1', '100.64.10.2'))
+        with mock.patch.object(ts, '_probe', return_value=(None, frozenset())):
+            ts._expires_at = 0.0
+            ts._last_probe_at = 0.0
+            self.assertFalse(ts.accepts('100.64.10.1', '100.64.10.2'))
+
+        # 3) _windows_has_exact_sid_ace: SDDL fast-path validates exact masks & protected DACL
+        sid = 'S-1-15-2-111-222'
+        d = self.base / 'sddl_dir'
+        d.mkdir()
+        with mock.patch('gpu_mcp.sandbox.os.name', 'nt'):
+            # Unprotected D:AI + exact Modify mask passes M, fails require_protected=True
+            with mock.patch('gpu_mcp.sandbox._windows_dir_sddl', return_value=f'D:AI(A;OICI;0x1301bf;;;{sid})(A;OICIID;FA;;;SY)'):
+                self.assertTrue(_windows_has_exact_sid_ace(d, sid, 'M'))
+                self.assertFalse(_windows_has_exact_sid_ace(d, sid, 'RX', require_protected=True))
+            # Protected D:PAI + exact RX mask passes RX + require_protected=True
+            with mock.patch('gpu_mcp.sandbox._windows_dir_sddl', return_value=f'D:PAI(A;OICI;0x1200a9;;;{sid})(A;OICI;FA;;;SY)'):
+                self.assertTrue(_windows_has_exact_sid_ace(d, sid, 'RX', require_protected=True))
+                self.assertFalse(_windows_has_exact_sid_ace(d, sid, 'M'))
+            # Protected D:PAI with extra write ACE for AC or WD (Everyone) fails closed!
+            with mock.patch('gpu_mcp.sandbox._windows_dir_sddl', return_value=f'D:PAI(A;OICI;0x1200a9;;;{sid})(A;OICI;0x1301bf;;;AC)'):
+                self.assertFalse(_windows_has_exact_sid_ace(d, sid, 'RX', require_protected=True))
+            with mock.patch('gpu_mcp.sandbox._windows_dir_sddl', return_value=f'D:PAI(A;OICI;0x1200a9;;;{sid})(A;OICI;GW;;;WD)'):
+                self.assertFalse(_windows_has_exact_sid_ace(d, sid, 'RX', require_protected=True))
+            # Inherited (ID) or No-Propagate (NP) ACE fails closed
+            with mock.patch('gpu_mcp.sandbox._windows_dir_sddl', return_value=f'D:PAI(A;OICIID;0x1200a9;;;{sid})'):
+                self.assertFalse(_windows_has_exact_sid_ace(d, sid, 'RX', require_protected=True))
+            with mock.patch('gpu_mcp.sandbox._windows_dir_sddl', return_value=f'D:PAI(A;OICINP;0x1200a9;;;{sid})'):
+                self.assertFalse(_windows_has_exact_sid_ace(d, sid, 'RX', require_protected=True))
+            # Conditional ACE with nested parentheses (XA;...;(condition)) MUST fail closed!
+            cond_sddl = f'D:PAI(A;OICI;0x1200a9;;;{sid})(XA;OICI;FA;;;AC;(Member_of {{SID(S-1-15-2-1)}}))'
+            with mock.patch('gpu_mcp.sandbox._windows_dir_sddl', return_value=cond_sddl):
+                self.assertFalse(_windows_has_exact_sid_ace(d, sid, 'RX', require_protected=True))
+
+        # Regular file target (e.g. git worktree .git file) omits (OI)(CI) in _icacls_grant
+        from gpu_mcp.sandbox import _icacls_grant
+        f_git = self.base / 'dot_git_file'
+        f_git.write_text('gitdir: ../real/.git', encoding='utf-8')
+        seen_cmds = []
+        with mock.patch('gpu_mcp.sandbox.subprocess.run', side_effect=lambda cmd, **kw: (seen_cmds.append(cmd), mock.Mock(returncode=0))[1]):
+            self.assertTrue(_icacls_grant(f_git, sid, 'RX'))
+            self.assertTrue(_icacls_grant(d, sid, 'RX'))
+        self.assertIn(f'*{sid}:RX', seen_cmds[0])
+        self.assertIn(f'*{sid}:(OI)(CI)RX', seen_cmds[1])
+
 
 if __name__ == '__main__':
     unittest.main()

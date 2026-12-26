@@ -59,25 +59,36 @@ LEGACY_BLOCKED_CIDRS = frozenset({
 SENSITIVE_ENV_TOKENS = ('TOKEN', 'SECRET', 'API_KEY', 'CREDENTIAL', 'PASSWORD', 'ORCA_', 'CLAUDE_', 'PROXY')
 
 
-class EgressGuard:
-    """Verifies Windows Firewall outbound isolation rules with a 60s TTL cache.
+_FW_TIMEOUT = object()
 
-    Eliminates per-request powershell.exe spawning while keeping fail-closed
-    verification when `require_firewall` is enabled.
+
+class EgressGuard:
+    """Verifies Windows Firewall outbound isolation rules with a batched snapshot TTL cache.
+
+    Queries all GPU MCP outbound firewall rules in a single PowerShell COM call instead of
+    spawning one powershell.exe per engine, and tolerates transient CPU-load timeouts for a
+    bounded grace window while remaining strictly fail-closed on disabled profiles or missing rules.
     """
 
-    def __init__(self, config_store, ttl_seconds=60.0):
+    def __init__(self, config_store, ttl_seconds=180.0, stale_grace_seconds=300.0):
         self.config_store = config_store
         self.ttl = float(ttl_seconds)
+        self.stale_grace = float(stale_grace_seconds)
         self._lock = threading.Lock()
-        self._cache = {}  # engine_key -> (bool_ready, expires_at)
+        self._probe_lock = threading.Lock()
+        self._snapshot = None       # {'profiles_ok': bool, 'rules': {rule_name_low: [(norm_prog, frozenset_cidrs), ...]}}
+        self._snapshot_exp = 0.0
+        self._verified_at = 0.0
+        self._last_probe_at = 0.0
+        self._gen = 0
 
     def invalidate(self, engine=None):
         with self._lock:
-            if engine is None:
-                self._cache.clear()
-            else:
-                self._cache.pop(engine, None)
+            self._gen += 1
+            self._snapshot = None
+            self._snapshot_exp = 0.0
+            self._verified_at = 0.0
+            self._last_probe_at = 0.0
 
     def _resolve_executable(self, engine):
         with self.config_store.lock:
@@ -85,63 +96,139 @@ class EgressGuard:
         raw = eng.get(engine.replace('-', '_') + '_executable') or ''
         return (pathlib.Path(raw) if raw else None), False
 
-    def _query_firewall_rule(self, engine, exe_path):
+    def _query_all_rules(self):
         if os.name != 'nt':
-            return False
-        disp = f'GPU MCP - {engine} - block external network'.replace("'", "''")
-        rname = f'GpuMcp-{engine}-BlockExternal'.replace("'", "''")
+            return {'profiles_ok': False, 'rules': {}}
         script = (
             "$ErrorActionPreference='Stop'; "
             "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
             "$p=New-Object -ComObject HNetCfg.FwPolicy2; "
-            "foreach($prof in @(1,2,4)){if(-not $p.FirewallEnabled($prof)){exit 3}}; "
-            f"$rules=@($p.Rules | Where-Object {{ $_.Name -eq '{disp}' -or $_.Name -eq '{rname}' }}); "
-            "if($rules.Count -eq 0){ exit 2 }; "
-            "$out=@(); foreach($r in $rules){ "
+            "$profOk=$true; "
+            "foreach($prof in @(1,2,4)){if(-not $p.FirewallEnabled($prof)){$profOk=$false}}; "
+            "$out=@(); "
+            "if($profOk){ "
+            "foreach($r in $p.Rules){ "
+            "$n=[string]$r.Name; "
+            "if(-not ($n -like 'GPU MCP - * - block external network' -or $n -like 'GpuMcp-*-BlockExternal')){ continue }; "
             "if(-not $r.Enabled -or $r.Direction -ne 2 -or $r.Action -ne 0 -or "
             "$r.Protocol -ne 256 -or ($r.Profiles -band 7) -ne 7 -or "
             "$r.LocalAddresses -ne '*' -or $r.InterfaceTypes -ne 'All' -or $r.ServiceName){ continue }; "
-            "$out += [pscustomobject]@{program=$r.ApplicationName;remote=@($r.RemoteAddresses -split ',')} }; "
-            "if($out.Count -eq 0){exit 2}; $out | ConvertTo-Json -Compress"
+            "$out += [pscustomobject]@{name=$n;program=[string]$r.ApplicationName;remote=@($r.RemoteAddresses -split ',')} "
+            "} }; "
+            "@{profiles_ok=$profOk;rules=$out} | ConvertTo-Json -Depth 4 -Compress"
         )
         try:
             proc = subprocess.run(
                 ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
                 capture_output=True, text=True, encoding='utf-8', errors='replace',
-                timeout=15, creationflags=0x08000000,
+                timeout=30, creationflags=0x08000000,
             )
             if proc.returncode != 0:
-                return False
+                return None
             parsed = json.loads(proc.stdout)
-            entries = parsed if isinstance(parsed, list) else [parsed]
-            expected_prog = os.path.normcase(str(exe_path.resolve()))
-            for data in entries:
-                prog = os.path.normcase(os.path.normpath(data['program']))
-                if prog != expected_prog:
+            if not isinstance(parsed, dict):
+                return None
+            prof_ok = bool(parsed.get('profiles_ok'))
+            raw_rules = parsed.get('rules') or []
+            if isinstance(raw_rules, dict):
+                raw_rules = [raw_rules]
+            by_name = {}
+            for data in raw_rules:
+                if not isinstance(data, dict):
                     continue
-                remote = {str(ipaddress.ip_network(s.strip(), strict=False)) for s in data['remote'] if s.strip()}
-                # Require strict loopback-only outbound block (blocks ALL external IPv4 including Tailscale & all IPv6).
-                if remote == STRICT_BLOCKED_CIDRS:
-                    return True
-            return False
+                rname = str(data.get('name') or '').strip().lower()
+                raw_prog = str(data.get('program') or '').strip()
+                if not rname or not raw_prog:
+                    continue
+                prog = os.path.normcase(os.path.normpath(raw_prog))
+                rem_raw = data.get('remote') or []
+                if isinstance(rem_raw, str):
+                    rem_raw = [rem_raw]
+                try:
+                    cidrs = frozenset(str(ipaddress.ip_network(s.strip(), strict=False)) for s in rem_raw if str(s).strip())
+                except ValueError:
+                    continue
+                by_name.setdefault(rname, []).append((prog, cidrs))
+            return {'profiles_ok': prof_ok, 'rules': by_name}
+        except subprocess.TimeoutExpired:
+            return _FW_TIMEOUT
         except Exception:
+            return None
+
+    def _get_snapshot(self, *, force=False):
+        now = time.monotonic()
+        with self._lock:
+            if not force and self._snapshot is not None and now < self._snapshot_exp:
+                return self._snapshot
+        with self._probe_lock:
+            now = time.monotonic()
+            with self._lock:
+                if not force and self._snapshot is not None and now < self._snapshot_exp:
+                    return self._snapshot
+                gen = self._gen
+            res = self._query_all_rules()
+            now_after = time.monotonic()
+            with self._lock:
+                if self._gen != gen:
+                    return None
+                self._last_probe_at = now_after
+                if res is _FW_TIMEOUT:
+                    if (
+                        self._snapshot is not None
+                        and self._snapshot.get('profiles_ok')
+                        and self._verified_at > 0.0
+                        and (now_after - self._verified_at) <= self.stale_grace
+                    ):
+                        self._snapshot_exp = now_after + 20.0
+                        return self._snapshot
+                    self._snapshot = {'profiles_ok': False, 'rules': {}}
+                    self._snapshot_exp = now_after + 10.0
+                    self._verified_at = 0.0
+                    return self._snapshot
+                if res is None:
+                    self._snapshot = {'profiles_ok': False, 'rules': {}}
+                    self._snapshot_exp = now_after + 10.0
+                    self._verified_at = 0.0
+                    return self._snapshot
+                self._snapshot = res
+                if res.get('profiles_ok'):
+                    self._verified_at = now_after
+                    self._snapshot_exp = now_after + self.ttl
+                else:
+                    self._verified_at = 0.0
+                    self._snapshot_exp = now_after + 10.0
+                return res
+
+    def _rule_matches(self, snapshot, engine, exe_path):
+        if not snapshot or not snapshot.get('profiles_ok'):
             return False
+        expected_prog = os.path.normcase(str(exe_path.resolve()))
+        disp = f'gpu mcp - {engine} - block external network'.lower()
+        rname = f'gpumcp-{engine}-blockexternal'.lower()
+        rules_map = snapshot.get('rules') or {}
+        for key in (disp, rname):
+            for prog, cidrs in rules_map.get(key, ()):
+                if prog == expected_prog and cidrs == STRICT_BLOCKED_CIDRS:
+                    return True
+        return False
 
     def ready(self, engine, *, force=False):
         if os.name != 'nt':
             return False
-        now = time.monotonic()
-        with self._lock:
-            cached = self._cache.get(engine)
-            if not force and cached and now < cached[1]:
-                return cached[0]
-
         exe, _ = self._resolve_executable(engine)
-        ok = bool(exe and exe.is_file() and self._query_firewall_rule(engine, exe))
-
-        with self._lock:
-            self._cache[engine] = (ok, now + (self.ttl if ok else 10.0))
-        return ok
+        if not exe or not exe.is_file():
+            return False
+        snap = self._get_snapshot(force=force)
+        if self._rule_matches(snap, engine, exe):
+            return True
+        # Fast recovery if user just ran Setup-Privacy.ps1 outside the Web UI (debounced to 10s).
+        if not force:
+            with self._lock:
+                should_reprobe = (time.monotonic() - self._last_probe_at) >= 10.0
+            if should_reprobe:
+                snap = self._get_snapshot(force=True)
+                return self._rule_matches(snap, engine, exe)
+        return False
 
     def require(self, engine):
         with self.config_store.lock:

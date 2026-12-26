@@ -29,12 +29,12 @@ class GpuMcpRuntime:
 
     def __init__(self, config_path=None, *, process_factory=ManagedProcess):
         self.config_store = ConfigStore(config_path)
-        self.ts_cache = TailscaleCache(ttl_seconds=30.0)
+        self.ts_cache = TailscaleCache()
         self.authenticator = PeerAuthenticator(self.config_store, self.ts_cache)
         with self.config_store.lock:
             max_conc = self.config_store.data.get('engines', {}).get('render_concurrency')
         self.scheduler = ResourceScheduler(maximum=max_conc)
-        self.guard = EgressGuard(self.config_store, ttl_seconds=60.0)
+        self.guard = EgressGuard(self.config_store)
         self.workspaces = WorkspaceManager(self.config_store, self.scheduler)
         self.sync = SyncManager(self.config_store.data_dir, self.workspaces, self.scheduler)
         self.jobs = JobStore(self.config_store.data_dir)

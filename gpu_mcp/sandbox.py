@@ -222,18 +222,120 @@ def _windows_free_sid(psid):
         advapi32.FreeSid(psid)
 
 
-def _icacls_grant(target_dir, sid_text, perm, *, timeout=60):
+_SDDL_RO_TOKENS = frozenset({'FR', 'FX', 'GR', 'GX', 'RC'})
+# Mutating / generic-write / privilege bits (excludes SYNCHRONIZE 0x00100000 & READ_CONTROL 0x00020000).
+_WIN_WRITE_BITS = 0x530D0156
+_WORKSPACE_ACL_LOCKS_GUARD = threading.Lock()
+_WORKSPACE_ACL_LOCKS = {}
+
+
+def _workspace_acl_lock(workspace_root):
+    key = os.path.normcase(str(pathlib.Path(workspace_root).resolve()))
+    with _WORKSPACE_ACL_LOCKS_GUARD:
+        lock = _WORKSPACE_ACL_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _WORKSPACE_ACL_LOCKS[key] = lock
+        return lock
+
+
+def _sddl_has_write_rights(rights):
+    r = str(rights or '').strip()
+    if not r:
+        return True
+    r_low = r.lower()
+    if r_low.startswith('0x'):
+        try:
+            return bool(int(r_low, 16) & _WIN_WRITE_BITS)
+        except ValueError:
+            return True
+    if len(r) % 2 != 0:
+        return True
+    toks = {r[i:i + 2].upper() for i in range(0, len(r), 2)}
+    return not toks.issubset(_SDDL_RO_TOKENS)
+
+
+def _windows_has_exact_sid_ace(path, sid_text, perm, *, require_protected=False):
+    """Fast 0.2ms SDDL check verifying `path` already has the exact explicit AppContainer ACE.
+
+    Prevents re-running recursive `icacls.exe /grant:r` across tens of thousands of workspace
+    files on every job while failing closed whenever inheritance or rights diverge.
+    """
+    if os.name != 'nt' or not sid_text or perm not in ('M', 'RX'):
+        return False
+    tp = pathlib.Path(path)
+    try:
+        st = os.lstat(tp)
+        if bool(getattr(st, 'st_file_attributes', 0) & 0x400):
+            return False
+    except OSError:
+        return False
+    is_dir = tp.is_dir()
+    sddl = _windows_dir_sddl(tp)
+    if not sddl or not sddl.startswith('D:'):
+        return False
+    header = sddl.split('(', 1)[0]
+    if require_protected and 'P' not in header[2:]:
+        return False
+    body = sddl[len(header):]
+    matches = list(_SDDL_ACE_RE.finditer(body))
+    # Fail closed if any nested parentheses (e.g. Conditional ACEs XA/ZA) or unparsed SDDL segment exists.
+    if sum(len(m.group(0)) for m in matches) != len(body):
+        return False
+
+    want_mask = 0x1301BF if perm == 'M' else 0x1200A9
+    sid_up = sid_text.upper()
+    app_trustees = (sid_up, 'AC', 'S-1-15-2-1', 'S-1-15-2-2', 'WD', 'S-1-1-0')
+    found_exact = False
+    for match in matches:
+        parts = match.group(1).split(';')
+        if len(parts) < 6:
+            continue
+        ace_type, ace_flags, rights, _, _, trustee = parts[:6]
+        t_up = trustee.upper()
+        if require_protected and ace_type in ('A', 'OA', 'XA', 'ZA') and t_up in app_trustees:
+            if _sddl_has_write_rights(rights):
+                return False
+        if t_up != sid_up:
+            continue
+        if ace_type != 'A':
+            return False
+        if len(ace_flags) % 2 != 0:
+            return False
+        flag_toks = {ace_flags[i:i + 2].upper() for i in range(0, len(ace_flags), 2)}
+        if flag_toks & {'ID', 'IO', 'NP'}:
+            return False
+        if is_dir and not ({'OI', 'CI'} <= flag_toks):
+            return False
+        r_low = rights.lower()
+        if r_low.startswith('0x'):
+            try:
+                mask = int(r_low, 16)
+            except ValueError:
+                return False
+            if mask != want_mask:
+                return False
+            found_exact = True
+        elif perm == 'RX' and rights.upper() in ('FRFX', 'GRGX'):
+            found_exact = True
+        else:
+            return False
+    return found_exact
+
+
+def _icacls_grant(target_dir, sid_text, perm, *, timeout=120):
     """Run icacls.exe safely without shell to replace an explicit AppContainer SID ACE."""
     exe = os.path.join(os.environ.get('SYSTEMROOT', r'C:\Windows'), 'System32', 'icacls.exe')
+    ace = f'*{sid_text}:(OI)(CI){perm}' if pathlib.Path(target_dir).is_dir() else f'*{sid_text}:{perm}'
     proc = subprocess.run(
-        [exe, str(target_dir), '/grant:r', f'*{sid_text}:(OI)(CI){perm}', '/Q'],
+        [exe, str(target_dir), '/grant:r', ace, '/Q'],
         capture_output=True, text=True, encoding='utf-8', errors='replace',
         timeout=timeout, creationflags=0x08000000,
     )
     return proc.returncode == 0
 
 
-def _icacls_protect_readonly(target_path, sid_text, *, timeout=60):
+def _icacls_protect_readonly(target_path, sid_text, *, timeout=120):
     """Break parent write inheritance on a protected subpath (e.g. .git) and grant strictly RX to `sid_text`.
 
     Windows AppContainer access checks require omitting write Allow ACEs rather than layering
@@ -318,11 +420,12 @@ def cleanup_workspace_sandbox(workspace_root):
                             kernel32.LocalFree(s)
                         p = pathlib.Path(workspace_root)
                         if p.is_dir() and not _is_unsafe_acl_dir(p):
-                            for prot in ('.git', '.venv', '.m2'):
-                                sub = p / prot
-                                if sub.exists():
-                                    _icacls_remove(sub, sid_text)
-                            _icacls_remove(p, sid_text)
+                            with _workspace_acl_lock(p):
+                                for prot in ('.git', '.venv', '.m2'):
+                                    sub = p / prot
+                                    if sub.exists():
+                                        _icacls_remove(sub, sid_text)
+                                _icacls_remove(p, sid_text)
                 finally:
                     advapi32.FreeSid(psid)
             userenv.DeleteAppContainerProfile(profile_name)
@@ -365,21 +468,27 @@ class WindowsAppContainerProcess:
 
         try:
             # 1. Grant Modify ('M' - no WRITE_DAC/WRITE_OWNER) or Read+Execute ('RX') ONLY to this SID.
+            # Per-workspace lock serializes concurrent first-time icacls propagation while the 0.2ms
+            # in-memory SDDL fast-path skips redundant recursive icacls walks on subsequent jobs.
             ws_perm = 'RX' if read_only else 'M'
-            if not _icacls_grant(self.workspace_root, sid_text, ws_perm):
-                raise ValueError('Could not grant Windows AppContainer permission on workspace directory.')
-            # Protect .git, .venv, and .m2 from sandbox writes (and ensure RO SID also gets RX on
-            # previously inheritance-protected subdirs when toggling to read_only=True!).
-            for prot in ('.git', '.venv', '.m2'):
-                prot_sub = self.workspace_root / prot
-                if not prot_sub.exists():
-                    continue
-                if read_only:
-                    if not _icacls_grant(prot_sub, sid_text, 'RX'):
-                        raise ValueError(f'Could not grant read-only AppContainer permission on workspace {prot}.')
-                else:
-                    if not _icacls_protect_readonly(prot_sub, sid_text):
-                        raise ValueError(f'Could not protect workspace {prot} directory from AppContainer writes.')
+            with _workspace_acl_lock(self.workspace_root):
+                if not _windows_has_exact_sid_ace(self.workspace_root, sid_text, ws_perm):
+                    if not _icacls_grant(self.workspace_root, sid_text, ws_perm):
+                        raise ValueError('Could not grant Windows AppContainer permission on workspace directory.')
+                # Protect .git, .venv, and .m2 from sandbox writes (and ensure RO SID also gets RX on
+                # previously inheritance-protected subdirs when toggling to read_only=True!).
+                for prot in ('.git', '.venv', '.m2'):
+                    prot_sub = self.workspace_root / prot
+                    if not prot_sub.exists():
+                        continue
+                    if read_only:
+                        if not _windows_has_exact_sid_ace(prot_sub, sid_text, 'RX'):
+                            if not _icacls_grant(prot_sub, sid_text, 'RX'):
+                                raise ValueError(f'Could not grant read-only AppContainer permission on workspace {prot}.')
+                    else:
+                        if not _windows_has_exact_sid_ace(prot_sub, sid_text, 'RX', require_protected=True):
+                            if not _icacls_protect_readonly(prot_sub, sid_text):
+                                raise ValueError(f'Could not protect workspace {prot} directory from AppContainer writes.')
             if not _icacls_grant(self.job_tmp, sid_text, 'M'):
                 raise ValueError('Could not grant Windows AppContainer permission on sandbox temp directory.')
 
