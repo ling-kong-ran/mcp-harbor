@@ -72,7 +72,7 @@ def _profile_name_for_workspace(workspace_root, *, read_only=False):
 
 
 def _is_unsafe_acl_dir(folder):
-    """Refuse to ever modify NTFS ACLs on drive roots, system directories, or user home."""
+    """Refuse to ever modify NTFS ACLs on drive roots, system dirs, user home, or sensitive user subtrees."""
     p = pathlib.Path(folder).resolve()
     if len(p.parts) <= 1:
         return True
@@ -89,7 +89,24 @@ def _is_unsafe_acl_dir(folder):
     ):
         if raw:
             blocked.add(os.path.normcase(str(pathlib.Path(raw).resolve())).rstrip('\\/'))
-    return low in blocked
+    if low in blocked:
+        return True
+    # Block sensitive user credential/config subtrees (allowing only uv's standalone Python store under AppData/Roaming/uv/python).
+    home = pathlib.Path.home().resolve()
+    uv_py_root = (home / 'AppData' / 'Roaming' / 'uv' / 'python').resolve()
+    if p == uv_py_root or uv_py_root in p.parents:
+        return False
+    sensitive_subtrees = [
+        home / '.ssh', home / '.aws', home / '.gnupg', home / '.kube', home / '.config',
+        home / 'AppData' / 'Roaming',
+        home / 'AppData' / 'Local' / 'GpuMcp',
+        home / 'AppData' / 'Local' / 'LocalGpuBridge',
+    ]
+    for sub in sensitive_subtrees:
+        s_res = sub.resolve()
+        if p == s_res or s_res in p.parents:
+            return True
+    return False
 
 
 def _windows_dir_sddl(path):
@@ -301,9 +318,10 @@ def cleanup_workspace_sandbox(workspace_root):
                             kernel32.LocalFree(s)
                         p = pathlib.Path(workspace_root)
                         if p.is_dir() and not _is_unsafe_acl_dir(p):
-                            git_sub = p / '.git'
-                            if git_sub.exists():
-                                _icacls_remove(git_sub, sid_text)
+                            for prot in ('.git', '.venv', '.m2'):
+                                sub = p / prot
+                                if sub.exists():
+                                    _icacls_remove(sub, sid_text)
                             _icacls_remove(p, sid_text)
                 finally:
                     advapi32.FreeSid(psid)
@@ -350,11 +368,18 @@ class WindowsAppContainerProcess:
             ws_perm = 'RX' if read_only else 'M'
             if not _icacls_grant(self.workspace_root, sid_text, ws_perm):
                 raise ValueError('Could not grant Windows AppContainer permission on workspace directory.')
-            # Protect .git metadata (config/hooks) from sandbox writes so host git_run cannot be poisoned.
-            git_sub = self.workspace_root / '.git'
-            if not read_only and git_sub.exists():
-                if not _icacls_protect_readonly(git_sub, sid_text):
-                    raise ValueError('Could not protect workspace .git directory from AppContainer writes.')
+            # Protect .git, .venv, and .m2 from sandbox writes (and ensure RO SID also gets RX on
+            # previously inheritance-protected subdirs when toggling to read_only=True!).
+            for prot in ('.git', '.venv', '.m2'):
+                prot_sub = self.workspace_root / prot
+                if not prot_sub.exists():
+                    continue
+                if read_only:
+                    if not _icacls_grant(prot_sub, sid_text, 'RX'):
+                        raise ValueError(f'Could not grant read-only AppContainer permission on workspace {prot}.')
+                else:
+                    if not _icacls_protect_readonly(prot_sub, sid_text):
+                        raise ValueError(f'Could not protect workspace {prot} directory from AppContainer writes.')
             if not _icacls_grant(self.job_tmp, sid_text, 'M'):
                 raise ValueError('Could not grant Windows AppContainer permission on sandbox temp directory.')
 
@@ -602,8 +627,12 @@ def _build_bwrap_argv(argv, cwd, workspace_root, job_tmp, env, *, read_only=Fals
         if os.path.exists(nv):
             cmd += ['--dev-bind-try', nv, nv]
 
+    ws_venv_str = str((ws_root / '.venv').resolve())
     for rdir in runtime_dirs:
         rp = str(pathlib.Path(rdir).resolve())
+        # Never expose workspace .venv at its real host path inside bwrap (already mounted RO at /workspace/.venv).
+        if rp == ws_venv_str:
+            continue
         if not rp.startswith(('/usr/', '/bin/', '/lib/', '/lib64/')) and rp not in ('/usr', '/bin', '/lib', '/lib64'):
             cmd += ['--ro-bind', rp, rp]
 
@@ -619,8 +648,10 @@ def _build_bwrap_argv(argv, cwd, workspace_root, job_tmp, env, *, read_only=Fals
             cmd += ['--ro-bind', str(gh_block), sys_gh]
 
     cmd += ['--ro-bind' if read_only else '--bind', str(ws_root), '/workspace']
-    if not read_only and (ws_root / '.git').exists():
-        cmd += ['--ro-bind', str(ws_root / '.git'), '/workspace/.git']
+    if not read_only:
+        for prot in ('.git', '.venv', '.m2'):
+            if (ws_root / prot).exists():
+                cmd += ['--ro-bind', str(ws_root / prot), f'/workspace/{prot}']
     cmd += ['--chdir', sandbox_cwd, '--clearenv']
     for k, v in sorted(env.items()):
         cmd += ['--setenv', k, v]
@@ -690,26 +721,35 @@ rt_count = int(sys.argv[5])
 rt_dirs = sys.argv[6:6 + rt_count]
 exec_argv = sys.argv[6 + rt_count:]
 
-# Make mount namespace private and remount <ws>/.git read-only so sandbox cannot poison host git_run.
+# Make mount namespace private, remount <ws>/.git, .venv, .m2 read-only, and overmount system `gh`.
 libc.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_void_p]
 libc.mount.restype = ctypes.c_int
 libc.mount(None, b'/', None, ctypes.c_ulong(MS_REC | MS_PRIVATE), None)
-git_sub = os.path.join(ws, '.git')
-if not read_only and os.path.exists(git_sub):
-    if os.path.islink(git_sub):
-        raise SystemExit('Symlink .git directory is blocked in sandbox.')
-    gb = os.fsencode(git_sub)
-    if libc.mount(gb, gb, None, ctypes.c_ulong(MS_BIND | MS_REC), None) != 0:
-        raise SystemExit(f'Could not bind-mount .git read-only (errno={ctypes.get_errno()}).')
-    # Preserve locked parent mount flags (nosuid/nodev/noexec/sync/noatime/nodiratime/relatime) so
-    # unprivileged user-namespace MS_REMOUNT does not fail with EPERM (ST_RELATIME=4096 -> MS_RELATIME=1<<21).
-    vfs_f = os.statvfs(git_sub).f_flag
-    remount_flags = MS_BIND | MS_REMOUNT | MS_RDONLY | MS_REC
-    for st_bit, ms_bit in ((2, 2), (4, 4), (8, 8), (16, 16), (1024, 1024), (2048, 2048), (4096, 1 << 21)):
-        if vfs_f & st_bit:
-            remount_flags |= ms_bit
-    if libc.mount(None, gb, None, ctypes.c_ulong(remount_flags), None) != 0:
-        raise SystemExit(f'Could not remount .git read-only (errno={ctypes.get_errno()}).')
+if not read_only:
+    for _prot in ('.git', '.venv', '.m2'):
+        prot_sub = os.path.join(ws, _prot)
+        if not os.path.exists(prot_sub):
+            continue
+        if os.path.islink(prot_sub):
+            raise SystemExit(f'Symlink {_prot} directory is blocked in sandbox.')
+        pb = os.fsencode(prot_sub)
+        if libc.mount(pb, pb, None, ctypes.c_ulong(MS_BIND | MS_REC), None) != 0:
+            raise SystemExit(f'Could not bind-mount {_prot} read-only (errno={ctypes.get_errno()}).')
+        # Preserve locked parent mount flags (nosuid/nodev/noexec/sync/noatime/nodiratime/relatime) so
+        # unprivileged user-namespace MS_REMOUNT does not fail with EPERM (ST_RELATIME=4096 -> MS_RELATIME=1<<21).
+        vfs_f = os.statvfs(prot_sub).f_flag
+        remount_flags = MS_BIND | MS_REMOUNT | MS_RDONLY | MS_REC
+        for st_bit, ms_bit in ((2, 2), (4, 4), (8, 8), (16, 16), (1024, 1024), (2048, 2048), (4096, 1 << 21)):
+            if vfs_f & st_bit:
+                remount_flags |= ms_bit
+        if libc.mount(None, pb, None, ctypes.c_ulong(remount_flags), None) != 0:
+            raise SystemExit(f'Could not remount {_prot} read-only (errno={ctypes.get_errno()}).')
+gh_shim = os.path.join(job_tmp, 'shims', 'gh')
+if os.path.isfile(gh_shim):
+    gh_src = os.fsencode(gh_shim)
+    for _sys_gh in ('/usr/bin/gh', '/usr/local/bin/gh'):
+        if os.path.exists(_sys_gh):
+            libc.mount(gh_src, os.fsencode(_sys_gh), None, ctypes.c_ulong(MS_BIND), None)
 
 if libc.prctl(ctypes.c_int(PR_SET_NO_NEW_PRIVS), ctypes.c_ulong(1), ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0)) != 0:
     raise SystemExit('prctl(PR_SET_NO_NEW_PRIVS) failed.')
@@ -829,6 +869,8 @@ def _build_macos_seatbelt_profile(workspace_root, job_tmp, *, read_only=False, r
     else:
         lines.append(f'(allow file-read* file-write* (subpath {_sbpl_quote(ws)}))')
         lines.append(f'(deny file-write* (subpath {_sbpl_quote(ws / ".git")}))')
+        lines.append(f'(deny file-write* (subpath {_sbpl_quote(ws / ".venv")}))')
+        lines.append(f'(deny file-write* (subpath {_sbpl_quote(ws / ".m2")}))')
     lines.append(f'(allow file-read* file-write* (subpath {_sbpl_quote(jt)}))')
     # Block macOS host hardware/identity reconnaissance binaries and system identity prefs.
     lines.append('(deny file-read* (literal "/Library/Preferences/SystemConfiguration/preferences.plist"))')

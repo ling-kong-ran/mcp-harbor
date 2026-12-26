@@ -159,6 +159,13 @@ WORKSPACE_DOC = {
     'extract': {'archive_path': 'str (required)', 'destination': 'str (required)', 'strip_components': 'int (0..8)?', 'expected_sha256': '64-hex?'},
     'git': {'cmd': 'str (e.g. "status -s", "pull --ff-only", "checkout main", "commit -m msg", "push")', 'args': 'str[] (alternative to cmd)', 'timeout_seconds': 'int (5..600)?'},
     'git_pull': {'remote': 'str (default origin)?', 'branch': 'str?'},
+    'deps': {
+        'cmd': 'str (e.g. "pip install -r requirements-dev.txt", "py -3.11 -m venv .venv", "uv pip install pytest", "npm ci", "pnpm install", "yarn install", "mvn dependency:resolve", "gradle fetch --catalog", "cargo fetch", "go mod download", "composer install")',
+        'args': 'str[] (alternative to cmd)',
+        'subdir': 'str? (workspace-relative subdir)',
+        'python_version': 'str? (e.g. "3.11" for Python .venv)',
+        'timeout_seconds': 'int (10..1800, default 300)?',
+    },
     'delete': {},
 }
 
@@ -285,11 +292,11 @@ def _build_compact_tools(active_modules, default_workspace='default'):
     if mods & WORKSPACE_MODULES:
         tools.append(_t(
             'gpu_workspace',
-            'Manage workspaces & approved dirs: list, files, read, write, extract, git (all safe git ops, gh blocked), git_pull, or delete.',
+            'Manage workspaces & approved dirs: list, files, read, write, extract, git (all safe git ops, gh blocked), git_pull, deps (pip/uv/npm/pnpm/yarn/mvn/gradle fetch/cargo/go/composer into workspace), or delete.',
             {
-                'action': {'type': 'string', 'enum': ['list', 'files', 'read', 'write', 'extract', 'git', 'git_pull', 'delete']},
+                'action': {'type': 'string', 'enum': ['list', 'files', 'read', 'write', 'extract', 'git', 'git_pull', 'deps', 'delete']},
                 'workspace_id': {'type': 'string', 'description': ws_hint},
-                'arguments': {'type': 'object', 'description': 'Action-specific params (e.g. path, prefix, files, archive_path, destination, cmd/args for git, remote/branch).'},
+                'arguments': {'type': 'object', 'description': 'Action-specific params (e.g. path, prefix, files, archive_path, destination, cmd/args for git/deps, python_version, subdir, remote/branch).'},
             },
             ['action'],
             readonly=False,
@@ -325,6 +332,7 @@ def _build_flat_tools(active_modules, default_workspace='default'):
         tools.append(_t('workspace_extract', 'Extract a synced zip/tar archive into a new folder inside the workspace.', {**pp, 'archive_path': STR, 'destination': STR, 'strip_components': INT, 'expected_sha256': STR}, [*pr, 'archive_path', 'destination'], readonly=False))
         tools.append(_t('workspace_git', 'Run a safe git operation on a server-approved Git directory (gh strictly blocked, repo hooks disabled).', {**pp, 'cmd': STR, 'args': STR_LIST, 'timeout_seconds': INT}, pr, readonly=False))
         tools.append(_t('workspace_git_pull', 'Fast-forward git pull a server-approved Git directory (repo hooks disabled).', {**pp, 'remote': STR, 'branch': STR}, pr, readonly=False))
+        tools.append(_t('workspace_deps', 'Install/download dependencies inside a workspace (pip/uv/npm/pnpm/yarn/mvn/gradle fetch/cargo/go/composer; zero host RCE).', {**pp, 'cmd': STR, 'args': STR_LIST, 'subdir': STR, 'python_version': STR, 'timeout_seconds': INT}, pr, readonly=False))
         tools.append(_t('workspace_delete', 'Delete an ephemeral server workspace to free disk space.', {**pp}, pr, readonly=False, destructive=True))
 
     if 'comfyui' in mods:
@@ -640,9 +648,19 @@ def dispatch_tool(runtime, peer, active_modules, default_workspace, name, argume
                 return _ok_mcp(runtime.workspaces.git_pull(
                     wid, remote=sub.get('remote', 'origin'), branch=sub.get('branch'), peer=peer,
                 ))
+            if act == 'deps':
+                return _ok_mcp(runtime.workspaces.deps_install(
+                    wid,
+                    args=sub.get('args'),
+                    cmd=sub.get('cmd'),
+                    subdir=sub.get('subdir'),
+                    python_version=sub.get('python_version'),
+                    timeout_seconds=sub.get('timeout_seconds', 300),
+                    peer=peer,
+                ))
             if act == 'delete':
                 return _ok_mcp(runtime.workspaces.delete_workspace(wid, peer=peer))
-            raise ValueError('action must be list, files, read, write, extract, git, git_pull, or delete.')
+            raise ValueError('action must be list, files, read, write, extract, git, git_pull, deps, or delete.')
 
         if name in ('gpu_artifact', 'artifact_info'):
             return _artifact_reply(runtime, peer, args)
@@ -676,6 +694,11 @@ def dispatch_tool(runtime, peer, active_modules, default_workspace, name, argume
             return _ok_mcp(runtime.workspaces.git_run(resolve_ws(), args=args.get('args'), cmd=args.get('cmd'), timeout_seconds=args.get('timeout_seconds', 120), peer=peer))
         if name == 'workspace_git_pull':
             return _ok_mcp(runtime.workspaces.git_pull(resolve_ws(), remote=args.get('remote', 'origin'), branch=args.get('branch'), peer=peer))
+        if name == 'workspace_deps':
+            return _ok_mcp(runtime.workspaces.deps_install(
+                resolve_ws(), args=args.get('args'), cmd=args.get('cmd'), subdir=args.get('subdir'),
+                python_version=args.get('python_version'), timeout_seconds=args.get('timeout_seconds', 300), peer=peer,
+            ))
         if name == 'workspace_delete':
             return _ok_mcp(runtime.workspaces.delete_workspace(resolve_ws(), peer=peer))
 

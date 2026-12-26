@@ -22,6 +22,7 @@ import uuid
 import zipfile
 
 from gpu_mcp.config import SLUG_RE
+from gpu_mcp.deps import run_deps_locked
 from gpu_mcp.fingerprint import get_active_device_profile
 from gpu_mcp.privacy import redact_json, redact_text, strip_image_metadata
 from gpu_mcp.sandbox import cleanup_workspace_sandbox
@@ -131,6 +132,7 @@ MAX_ARCHIVE_TOTAL_BYTES = 32 * 1024 ** 3
 # Protected engine/build caches never exposed or wiped during incremental sync.
 DENY_PARTS = frozenset({
     '.git', '.svn', '.godot', 'node_modules', '__pycache__', '.venv', 'venv',
+    '.m2', '.cargo-cache', '.gomodcache', '.yarn',
     '.ssh', '.aws', '.kube', '.gnupg', '.codex', '.claude', '.agent_bridge',
     'library', 'temp', 'logs', 'usersettings',
     'intermediate', 'saved', 'binaries', 'deriveddatacache',
@@ -138,6 +140,7 @@ DENY_PARTS = frozenset({
 DENY_SUFFIX = frozenset({
     '.exe', '.dll', '.pyd', '.so', '.dylib', '.drv', '.sys', '.ocx', '.cpl', '.msi',
     '.bat', '.cmd', '.vbs', '.com', '.scr',
+    '.jar', '.war', '.ear', '.class', '.phar',
     '.lnk', '.pem', '.key', '.pfx', '.p12', '.log',
 })
 DENY_NAMES = frozenset({
@@ -145,6 +148,9 @@ DENY_NAMES = frozenset({
     'id_rsa', 'id_ed25519', 'id_ecdsa',
     '.netrc', '.npmrc', '.pypirc', '.git-credentials', '.last-used',
     '.lfsconfig', '.gitmodules',
+    '.yarnrc', '.yarnrc.yml', 'pnpm-workspace.yaml',
+    '.pnpmfile.cjs', 'pnpmfile.cjs', '.pnpmfile.js', 'pnpmfile.js', '.pnpmfile.mjs', 'pnpmfile.mjs',
+    'pip.conf', 'pip.ini',
 })
 TEXT_SUFFIXES = frozenset({
     '.json', '.txt', '.md', '.csv', '.yaml', '.yml', '.toml', '.ini', '.cfg',
@@ -154,6 +160,24 @@ TEXT_SUFFIXES = frozenset({
     '.html', '.js', '.ts', '.css', '.svg',
 })
 STRIP_MEDIA_SUFFIXES = frozenset({'.png', '.jpg', '.jpeg', '.webp', '.glb', '.vrm'})
+
+
+def _rmtree_force(path):
+    """Remove a directory tree even if it contains read-only files/dirs (e.g. Go `.gomodcache` 0444/0555)."""
+    def _on_err(func, p, _exc_info):
+        try:
+            if not os.path.islink(p):
+                os.chmod(p, stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+                parent = os.path.dirname(p)
+                if parent and not os.path.islink(parent):
+                    os.chmod(parent, stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+            func(p)
+        except OSError:
+            pass
+    try:
+        shutil.rmtree(path, onexc=_on_err)
+    except TypeError:  # Python < 3.12 fallback
+        shutil.rmtree(path, onerror=_on_err)
 
 
 def sha256_file(path):
@@ -345,6 +369,7 @@ class WorkspaceManager:
                 'allow_sandbox_scripts': bool(peer_has_sandbox and approved.get('allow_scripts', True)),
                 'allow_git': False if read_only else bool(raw_git),
                 'allow_git_pull': False if read_only else bool(raw_git),
+                'allow_deps': False if read_only else bool(peer_has_sandbox and approved.get('allow_deps', True)),
             }
             return meta, root
 
@@ -363,6 +388,7 @@ class WorkspaceManager:
             'read_only': False,
             'allow_scripts': peer_engine_scripts,
             'allow_sandbox_scripts': peer_has_sandbox,
+            'allow_deps': peer_has_sandbox,
         }
         return meta, root
 
@@ -437,6 +463,7 @@ class WorkspaceManager:
                     'read_only': ro,
                     'allow_scripts': bool(peer_has_sandbox and d.get('allow_scripts', True)),
                     'allow_git': False if ro else bool(raw_git),
+                    'allow_deps': False if ro else bool(peer_has_sandbox and d.get('allow_deps', True)),
                 })
         return rows
 
@@ -451,7 +478,7 @@ class WorkspaceManager:
         with self.scheduler.operation(root, busy_timeout=5):
             if self.scheduler.occupied(root, include_operation=False):
                 raise ValueError('Stop active editors using this workspace before deleting it.')
-            shutil.rmtree(root)
+            _rmtree_force(root)
             self._cleanup_engine_state(root)
         return {'deleted': wid, 'peer_id': ns}
 
@@ -481,7 +508,7 @@ class WorkspaceManager:
                     with self.scheduler.operation(resolved, busy_timeout=0):
                         if self.scheduler.occupied(resolved, include_operation=False):
                             continue
-                        shutil.rmtree(wd)
+                        _rmtree_force(wd)
                         self._cleanup_engine_state(resolved)
                         removed += 1
                 except (OSError, ValueError):
@@ -1065,6 +1092,24 @@ class WorkspaceManager:
                 'subject': subj,
                 'summary': pull_res['stdout'][-2000:].strip(),
             }
+
+    def deps_install(self, workspace_id, *, args=None, cmd=None, subdir=None, python_version=None, timeout_seconds=300, peer=None):
+        """Install or download project dependencies inside a writable workspace (zero-host-RCE)."""
+        ws, root = self.ensure(workspace_id, peer=peer)
+        if ws.get('read_only'):
+            raise ValueError(f'Workspace "{ws["id"]}" is read-only; dependency installation is blocked.')
+        if not ws.get('allow_deps', True):
+            raise ValueError(f'Dependency installation is disabled for workspace "{ws["id"]}".')
+        with self.config_store.lock:
+            configured_py = (self.config_store.data.get('engines', {}).get('sandbox_python') or '').strip()
+        with self.scheduler.operation(root, busy_timeout=30):
+            res = run_deps_locked(
+                root, args=args, cmd=cmd, subdir=subdir,
+                python_version=python_version, timeout_seconds=timeout_seconds,
+                configured_python=configured_py,
+            )
+            res['workspace_id'] = ws['id']
+            return res
 
     def prepare_download(self, workspace_id, rel_path, *, peer=None):
         _, root = self.ensure(workspace_id, peer=peer)

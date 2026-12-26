@@ -346,7 +346,7 @@ class TestKernelSandboxAndApprovedDirs(unittest.TestCase):
         self.assertIn('CLONE_NEWUTS', _LINUX_LANDLOCK_HELPER)
         self.assertIn('CLONE_NEWNS', _LINUX_LANDLOCK_HELPER)
         self.assertIn('MS_REMOUNT', _LINUX_LANDLOCK_HELPER)
-        self.assertIn('os.statvfs(git_sub).f_flag', _LINUX_LANDLOCK_HELPER)
+        self.assertIn('os.statvfs(prot_sub).f_flag', _LINUX_LANDLOCK_HELPER)
         self.assertIn('1 << 21', _LINUX_LANDLOCK_HELPER)
         self.assertIn('sethostname', _LINUX_LANDLOCK_HELPER)
         self.assertIn("f'/proc/{os.getpid()}'", _LINUX_LANDLOCK_HELPER)

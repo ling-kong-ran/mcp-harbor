@@ -400,6 +400,7 @@ function render(){
           <span class="pill btn-pill ${d.read_only?'warn':'ok'}" data-toggle-ro="${esc(d.id)}" title="点击切换读写/只读">${d.read_only?'只读':'读写'}</span>
           <span class="pill btn-pill ${d.allow_scripts?'ok':''}" data-toggle-sc="${esc(d.id)}" title="点击开关沙箱脚本">脚本:${d.allow_scripts?'开':'关'}</span>
           ${d.read_only ? '' : `<span class="pill btn-pill ${d.allow_git!==false?'ok':''}" data-toggle-git="${esc(d.id)}" title="点击开关远端 git 操作（支持 pull/push/commit/branch/status 等全部安全 git 命令；严格禁止 gh）">Git:${d.allow_git!==false?'开':'关'}</span>`}
+          ${d.read_only ? '' : `<span class="pill btn-pill ${d.allow_deps!==false?'ok':''}" data-toggle-deps="${esc(d.id)}" title="点击开关远端依赖下载（pip/uv/npm/pnpm/yarn/mvn/gradle fetch/cargo/go/composer；自动隔离到工作区 .venv / node_modules / .m2，禁止构建脚本逃逸）">依赖:${d.allow_deps!==false?'开':'关'}</span>`}
           <span class="muted">对端: ${(d.allowed_peers||[]).map(esc).join(', ')}</span>
         </div>
         <div class="muted mono" style="margin-top:3px">${esc(d.path)}</div>
@@ -627,6 +628,7 @@ $('btnSaveDir').onclick = async () => {
       read_only: mode === 'ro_script' || mode === 'ro_only',
       allow_scripts: mode === 'rw_script' || mode === 'ro_script',
       allow_git: existingDir ? existingDir.allow_git : true,
+      allow_deps: existingDir ? existingDir.allow_deps : true,
       enabled: true,
     };
     const r = await api('/api/allowed-dirs/save', payload);
@@ -772,6 +774,14 @@ document.body.addEventListener('click', async e => {
     const d = (STATE.allowed_dirs || []).find(x => x.id === tgit.dataset.toggleGit);
     if(!d) return;
     try{ const r = await api('/api/allowed-dirs/save', {...d, allow_git: !(d.allow_git !== false)}); STATE = r.state; render(); toast(`已${r.allowed_dir.allow_git?'开启':'关闭'} Git 操作权限（gh 始终禁止）`); }
+    catch(err){ toast(err.message, true); }
+    return;
+  }
+  const tdeps = e.target.closest('[data-toggle-deps]');
+  if(tdeps){
+    const d = (STATE.allowed_dirs || []).find(x => x.id === tdeps.dataset.toggleDeps);
+    if(!d) return;
+    try{ const r = await api('/api/allowed-dirs/save', {...d, allow_deps: !(d.allow_deps !== false)}); STATE = r.state; render(); toast(`已${r.allowed_dir.allow_deps?'开启':'关闭'}依赖下载权限（pip/npm/mvn/cargo/go 等）`); }
     catch(err){ toast(err.message, true); }
     return;
   }

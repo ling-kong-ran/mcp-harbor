@@ -30,6 +30,7 @@ RESERVED_WIN_RE = re.compile(r'^(con|nul|prn|aux|com[1-9]|lpt[1-9])(\.|$)', re.I
 
 SKIP_DIRS = frozenset({
     '.git', '.svn', '.godot', 'node_modules', '__pycache__', '.venv', 'venv',
+    '.m2', '.cargo-cache', '.gomodcache', '.yarn',
     '.ssh', '.aws', '.kube', '.gnupg', '.codex', '.claude', '.agent_bridge',
     'library', 'temp', 'logs', 'usersettings',
     'intermediate', 'saved', 'binaries', 'deriveddatacache',
@@ -37,6 +38,7 @@ SKIP_DIRS = frozenset({
 SKIP_SUFFIX = frozenset({
     '.exe', '.dll', '.pyd', '.so', '.dylib', '.drv', '.sys', '.ocx', '.cpl', '.msi',
     '.bat', '.cmd', '.vbs', '.com', '.scr',
+    '.jar', '.war', '.ear', '.class', '.phar',
     '.lnk', '.pem', '.key', '.pfx', '.p12', '.log',
 })
 SKIP_NAMES = frozenset({
@@ -44,6 +46,9 @@ SKIP_NAMES = frozenset({
     'id_rsa', 'id_ed25519', 'id_ecdsa',
     '.netrc', '.npmrc', '.pypirc', '.git-credentials', '.last-used',
     '.lfsconfig', '.gitmodules',
+    '.yarnrc', '.yarnrc.yml', 'pnpm-workspace.yaml',
+    '.pnpmfile.cjs', 'pnpmfile.cjs', '.pnpmfile.js', 'pnpmfile.js', '.pnpmfile.mjs', 'pnpmfile.mjs',
+    'pip.conf', 'pip.ini',
 })
 
 

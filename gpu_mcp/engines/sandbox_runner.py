@@ -16,10 +16,11 @@ import sys
 import threading
 import time
 
+from gpu_mcp.deps import _audit_venv_dir, _discover_host_python_dirs
 from gpu_mcp.fingerprint import generate_random_persona, validate_device_profile
 from gpu_mcp.privacy import redact_json, redact_text
-from gpu_mcp.sandbox import detect_sandbox_backend, launch_sandboxed_process
-from gpu_mcp.workspace import clean_relative, safe_inside, sha256_file
+from gpu_mcp.sandbox import detect_sandbox_backend, ensure_windows_runtime_rx, launch_sandboxed_process
+from gpu_mcp.workspace import _rmtree_force, clean_relative, safe_inside, sha256_file
 
 MODULE_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_.]{0,120}$')
 ENV_KEY_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$')
@@ -126,13 +127,43 @@ def _resolve_shell_runtime():
     return {'exe': pathlib.Path(sh_exe), 'kind': 'sh', 'runtime_dirs': []}
 
 
+def _has_unquoted_shell_op(text):
+    """Return True if `text` contains shell chaining/redirection operators outside quotes."""
+    in_sq = False
+    in_dq = False
+    esc = False
+    n = len(text)
+    for i, ch in enumerate(text):
+        if esc:
+            esc = False
+            continue
+        if ch == '\\' and ((not in_sq and os.name != 'nt') or (in_dq and i + 1 < n and text[i + 1] in ('"', '\\'))):
+            esc = True
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+            continue
+        if ch == '"' and not in_sq:
+            in_dq = not in_dq
+            continue
+        if in_sq or in_dq:
+            continue
+        if ch in ('|', ';', '>', '<', '`'):
+            return True
+        if ch == '&' and i + 1 < n and text[i + 1] == '&':
+            return True
+        if ch == '$' and i + 1 < n and text[i + 1] == '(':
+            return True
+    return False
+
+
 def _parse_cmd_shorthand(cmd_str):
     """Parse concise `cmd` shorthand (e.g. 'pytest -q', 'python foo.py', 'python -m unittest')
     into strict (runtime, code, script, module, args)."""
     if not isinstance(cmd_str, str) or not (1 <= len(cmd_str.strip()) <= 64 * 1024) or '\x00' in cmd_str:
         raise ValueError('cmd must be a non-empty string <= 64 KB.')
     raw = cmd_str.strip()
-    if '\n' in raw or '\r' in raw or any(op in raw for op in ('|', '&&', '||', ';', '>', '<', '$(')):
+    if '\n' in raw or '\r' in raw or _has_unquoted_shell_op(raw):
         return 'shell', raw, None, None, []
     try:
         tokens = shlex.split(raw, posix=(os.name != 'nt'))
@@ -322,10 +353,36 @@ class SandboxEngine:
         for p in out_paths:
             safe_inside(root, p)
 
+        # Strictly audit any workspace `.venv` via `_audit_venv_dir` BEFORE trusting its `pyvenv.cfg` `home`
+        # for sandbox `runtime_dirs` mounting (prevents malicious pyvenv.cfg `home = C:\Users\...\...` escape!).
+        verified_ws_venv_py = None
+        if (root / '.venv').exists() or (root / '.venv').is_symlink():
+            try:
+                verified_ws_venv_py = _audit_venv_dir(
+                    root / '.venv', root, _discover_host_python_dirs(self._python_config()),
+                )
+            except ValueError:
+                verified_ws_venv_py = None
+
         if runtime == 'python':
-            rt_info = resolve_python_runtime(self._python_config())
+            rt_info = resolve_python_runtime(str(verified_ws_venv_py) if verified_ws_venv_py else self._python_config())
         else:
             rt_info = _resolve_shell_runtime()
+            extra_rt = list(rt_info.get('runtime_dirs') or [])
+            if verified_ws_venv_py is not None:
+                try:
+                    py_rt = resolve_python_runtime(str(verified_ws_venv_py))
+                    extra_rt.extend(py_rt.get('runtime_dirs') or [])
+                    rt_info['venv_root'] = py_rt.get('venv_root')
+                except ValueError:
+                    pass
+            node_exe = shutil.which('node')
+            if node_exe and os.path.isfile(node_exe):
+                node_dir = _python_prefix_dir(pathlib.Path(node_exe).resolve().parent)
+                if node_dir.is_dir() and (os.name != 'nt' or ensure_windows_runtime_rx(node_dir)):
+                    extra_rt.append(node_dir)
+                    rt_info['node_dir'] = node_dir
+            rt_info['runtime_dirs'] = list(dict.fromkeys(extra_rt))
 
         peer_id = ws['peer_id']
         read_only = bool(ws.get('read_only', False))
@@ -588,9 +645,24 @@ try {{
         p_loc = persona.get('locale', 'en_US.UTF-8')
         p_host = persona['hostname']
         p_user = persona['username']
+        ws_venv_res = (root / '.venv').resolve()
+        is_ws_venv = bool(rt_info.get('venv_root') and pathlib.Path(rt_info['venv_root']).resolve() == ws_venv_res)
         if backend == 'linux_bwrap':
             rel_sub = '' if work_dir == root else work_dir.relative_to(root).as_posix()
             sb_ws = '/workspace' + (f'/{rel_sub}' if rel_sub else '')
+            path_parts = [shims_env_path]
+            if (root / '.venv' / 'bin').is_dir():
+                path_parts.append('/workspace/.venv/bin')
+            if (root / 'node_modules' / '.bin').is_dir():
+                path_parts.append('/workspace/node_modules/.bin')
+            if rt_info.get('venv_root') and not is_ws_venv:
+                path_parts.append(f'{rt_info["venv_root"]}/bin')
+            elif rt_info.get('exe') and not is_ws_venv:
+                path_parts.append(str(rt_info['exe'].parent))
+            if rt_info.get('node_dir'):
+                nd = pathlib.Path(rt_info['node_dir'])
+                path_parts.append(str(nd / 'bin') if (nd / 'bin').is_dir() else str(nd))
+            path_parts.extend(['/usr/local/bin', '/usr/bin', '/bin'])
             base_env = {
                 'HOME': '/tmp',
                 'TMPDIR': '/tmp',
@@ -607,16 +679,35 @@ try {{
                 'PYTHONUTF8': '1',
                 'PYTHONDONTWRITEBYTECODE': '1',
                 'PYTHONNOUSERSITE': '1',
-                'PATH': f'{shims_env_path}:/usr/local/bin:/usr/bin:/bin',
+                'PATH': ':'.join(dict.fromkeys(path_parts)),
             }
-            if rt_info.get('venv_root'):
-                vroot = str(rt_info['venv_root'])
-                base_env['VIRTUAL_ENV'] = vroot
-                base_env['PATH'] = f'{shims_env_path}:{vroot}/bin:/usr/local/bin:/usr/bin:/bin'
-            elif rt_info.get('exe'):
-                base_env['PATH'] = f'{shims_env_path}:{rt_info["exe"].parent}:/usr/local/bin:/usr/bin:/bin'
+            if is_ws_venv:
+                base_env['VIRTUAL_ENV'] = '/workspace/.venv'
+            elif rt_info.get('venv_root'):
+                base_env['VIRTUAL_ENV'] = str(rt_info['venv_root'])
+            if (root / '.cargo-cache').is_dir():
+                base_env['CARGO_HOME'] = '/workspace/.cargo-cache'
+                base_env['CARGO_NET_OFFLINE'] = 'true'
+            if (root / '.gomodcache').is_dir():
+                base_env['GOMODCACHE'] = '/workspace/.gomodcache'
+                base_env['GOPROXY'] = 'off'
+            if (root / '.m2' / 'repository').is_dir():
+                base_env['GPU_MCP_M2_REPO'] = '/workspace/.m2/repository'
         elif os.name == 'nt':
             sysroot = os.environ.get('SYSTEMROOT', r'C:\Windows')
+            path_parts = [shims_env_path]
+            if (root / '.venv' / 'Scripts').is_dir():
+                path_parts.append(str(root / '.venv' / 'Scripts'))
+            if (root / 'node_modules' / '.bin').is_dir():
+                path_parts.append(str(root / 'node_modules' / '.bin'))
+            path_parts.append(str(rt_info['exe'].parent))
+            if rt_info.get('node_dir'):
+                path_parts.append(str(rt_info['node_dir']))
+            path_parts.extend([
+                os.path.join(sysroot, 'System32', 'WindowsPowerShell', 'v1.0'),
+                os.path.join(sysroot, 'System32'),
+                sysroot,
+            ])
             base_env = {
                 'SYSTEMROOT': sysroot,
                 'WINDIR': sysroot,
@@ -644,20 +735,32 @@ try {{
                 'PYTHONUTF8': '1',
                 'PYTHONDONTWRITEBYTECODE': '1',
                 'PYTHONNOUSERSITE': '1',
-                'PATH': os.pathsep.join(filter(None, [
-                    shims_env_path,
-                    str(rt_info['exe'].parent),
-                    os.path.join(sysroot, 'System32', 'WindowsPowerShell', 'v1.0'),
-                    os.path.join(sysroot, 'System32'),
-                    sysroot,
-                ])),
+                'PATH': os.pathsep.join(dict.fromkeys(filter(None, path_parts))),
             }
             if rt_info.get('venv_root'):
                 base_env['VIRTUAL_ENV'] = str(rt_info['venv_root'])
+            if (root / '.cargo-cache').is_dir():
+                base_env['CARGO_HOME'] = str(root / '.cargo-cache')
+                base_env['CARGO_NET_OFFLINE'] = 'true'
+            if (root / '.gomodcache').is_dir():
+                base_env['GOMODCACHE'] = str(root / '.gomodcache')
+                base_env['GOPROXY'] = 'off'
+            if (root / '.m2' / 'repository').is_dir():
+                base_env['GPU_MCP_M2_REPO'] = str(root / '.m2' / 'repository')
             for gpu_var in ('CUDA_PATH', 'CUDA_VISIBLE_DEVICES', 'PROCESSOR_ARCHITECTURE'):
                 if os.environ.get(gpu_var):
                     base_env[gpu_var] = os.environ[gpu_var]
         else:
+            path_parts = [shims_env_path]
+            if (root / '.venv' / 'bin').is_dir():
+                path_parts.append(str(root / '.venv' / 'bin'))
+            if (root / 'node_modules' / '.bin').is_dir():
+                path_parts.append(str(root / 'node_modules' / '.bin'))
+            path_parts.append(str(rt_info['exe'].parent))
+            if rt_info.get('node_dir'):
+                nd = pathlib.Path(rt_info['node_dir'])
+                path_parts.append(str(nd / 'bin') if (nd / 'bin').is_dir() else str(nd))
+            path_parts.extend(['/usr/local/bin', '/usr/bin', '/bin'])
             base_env = {
                 'HOME': str(job_tmp),
                 'TMPDIR': str(job_tmp),
@@ -674,10 +777,18 @@ try {{
                 'PYTHONUTF8': '1',
                 'PYTHONDONTWRITEBYTECODE': '1',
                 'PYTHONNOUSERSITE': '1',
-                'PATH': f'{shims_env_path}:{rt_info["exe"].parent}:/usr/local/bin:/usr/bin:/bin',
+                'PATH': ':'.join(dict.fromkeys(path_parts)),
             }
             if rt_info.get('venv_root'):
                 base_env['VIRTUAL_ENV'] = str(rt_info['venv_root'])
+            if (root / '.cargo-cache').is_dir():
+                base_env['CARGO_HOME'] = str(root / '.cargo-cache')
+                base_env['CARGO_NET_OFFLINE'] = 'true'
+            if (root / '.gomodcache').is_dir():
+                base_env['GOMODCACHE'] = str(root / '.gomodcache')
+                base_env['GOPROXY'] = 'off'
+            if (root / '.m2' / 'repository').is_dir():
+                base_env['GPU_MCP_M2_REPO'] = str(root / '.m2' / 'repository')
 
         base_env.update(user_env)
         return base_env
@@ -734,7 +845,9 @@ try {{
 
                 runtime = args['runtime']
                 if runtime == 'python':
-                    exe = str(rt_info['exe'])
+                    ws_venv_res = (root / '.venv').resolve()
+                    is_ws_venv = bool(rt_info.get('venv_root') and pathlib.Path(rt_info['venv_root']).resolve() == ws_venv_res)
+                    exe = '/workspace/.venv/bin/python' if (backend == 'linux_bwrap' and is_ws_venv) else str(rt_info['exe'])
                     # -s (no user site-packages) -B (no bytecode); keeps PYTHONPATH & PYTHONUTF8=1 active!
                     py_flags = ['-s', '-B']
                     if args['code'] is not None:
@@ -789,8 +902,10 @@ try {{
                     return sorted(set(found))
 
                 before = {f: (f.stat().st_mtime_ns, f.stat().st_size, sha256_file(f)) for f in scan_outputs()}
-                git_marker = root / '.git'
-                had_git = git_marker.exists() or git_marker.is_symlink()
+                protected_markers = {
+                    name: (root / name).exists() or (root / name).is_symlink()
+                    for name in ('.git', '.venv', '.m2')
+                }
                 started = time.monotonic()
                 proc = self.launcher(
                     argv, work_dir, root, job_tmp, log_file, env,
@@ -813,15 +928,17 @@ try {{
                     with self._lock:
                         self._running.pop(job_id, None)
                     proc.close()
-                    # Prevent a sandbox script from turning a non-Git workspace into a poisoned .git directory.
-                    if not had_git and (git_marker.exists() or git_marker.is_symlink()):
-                        try:
-                            if git_marker.is_symlink() or git_marker.is_file():
-                                git_marker.unlink(missing_ok=True)
-                            else:
-                                shutil.rmtree(git_marker, ignore_errors=True)
-                        except OSError:
-                            pass
+                    # Prevent a sandbox script from planting a fake .git, .venv, or .m2 directory for host git/deps.
+                    for name, existed in protected_markers.items():
+                        marker = root / name
+                        if not existed and (marker.exists() or marker.is_symlink()):
+                            try:
+                                if marker.is_symlink() or marker.is_file():
+                                    marker.unlink(missing_ok=True)
+                                else:
+                                    _rmtree_force(marker)
+                            except OSError:
+                                pass
 
                 if self.jobs.is_cancelled(job_id):
                     return

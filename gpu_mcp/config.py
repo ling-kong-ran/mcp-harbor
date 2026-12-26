@@ -245,6 +245,7 @@ def validate_allowed_dir(entry, *, config_dir=None, data_dir=None):
         'read_only': read_only,
         'allow_scripts': bool(entry.get('allow_scripts', True)),
         'allow_git': bool(raw_git),
+        'allow_deps': bool(entry.get('allow_deps', True)),
         'enabled': bool(entry.get('enabled', True)),
     }
 
@@ -323,6 +324,8 @@ class ConfigStore:
                         d['allow_git'] = bool(d.pop('allow_git_pull', True))
                     else:
                         d.pop('allow_git_pull', None)
+                    if 'allow_deps' not in d:
+                        d['allow_deps'] = True
             try:
                 cfg['device_profile'] = validate_device_profile(
                     raw.get('device_profile') if isinstance(raw.get('device_profile'), dict) else cfg['device_profile'],
