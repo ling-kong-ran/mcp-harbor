@@ -473,11 +473,17 @@ class TestDepsInstaller(unittest.TestCase):
             )
             (sp / 'demo_pkg-1.2.3.dist-info').mkdir(exist_ok=True)
             (sp / 'demo_pkg-1.2.3.dist-info' / 'METADATA').write_text('Metadata-Version: 2.1\nName: demo-pkg\nVersion: 1.2.3\n', encoding='utf-8')
+            (sp / 'demo_pkg-1.2.3.dist-info' / 'RECORD').write_text('demo_pkg-1.2.3.dist-info/METADATA,,\ndemo_pkg-1.2.3.dist-info/RECORD,,\n', encoding='utf-8')
             live_list = self.ws.deps_install('app', cmd='pip list', peer=self.peer_a)
             self.assertEqual(live_list['exit_code'], 0, msg=live_list)
             self.assertFalse(pwn_marker.exists(), msg='Workspace .venv site-packages code was imported on host!')
             self.assertIn('demo-pkg', live_list['stdout'])
             self.assertIn('1.2.3', live_list['stdout'])
+            # Verify sysconfig targets <workspace>/.venv (NOT host base Python) and pip uninstall removes ONLY workspace pkg!
+            live_uninst = self.ws.deps_install('app', cmd='pip uninstall -y demo-pkg', peer=self.peer_a)
+            self.assertEqual(live_uninst['exit_code'], 0, msg=live_uninst)
+            self.assertFalse((sp / 'demo_pkg-1.2.3.dist-info').exists())
+            self.assertFalse(pwn_marker.exists())
 
             # P1-NEW-1: uv sync uses `--no-build` and `--python <venv_base_py>` (never invalid `--only-binary`)
             (d / 'pyproject.toml').write_text('[project]\nname = "demo"\ndependencies = ["pytest>=9"]\n', encoding='utf-8')
