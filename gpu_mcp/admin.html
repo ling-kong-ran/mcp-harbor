@@ -1,263 +1,582 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GPU MCP v2 — Pure GPU Service Control</title>
+<title>MCP Harbor v2 — Local GPU Control Console</title>
 <style>
-:root{--bg:#0d1117;--surf:#161b22;--sub:#1c2128;--bdr:#2b323d;--txt:#e6edf3;--mut:#8b949e;--acc:#3b82f6;--acc2:#2563eb;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--r:10px}
-[data-theme="light"]{--bg:#f4f6f9;--surf:#ffffff;--sub:#f8fafc;--bdr:#d8e0ea;--txt:#0f172a;--mut:#64748b;--acc:#2563eb;--acc2:#1d4ed8;--ok:#059669;--warn:#d97706;--bad:#e11d48}
+:root{
+  --bg:#09090b;--rail:#0c0d11;--surf:#111218;--surf2:#171923;--surf3:#1e2130;
+  --bdr:rgba(255,255,255,.08);--bdr2:rgba(255,255,255,.15);
+  --txt:#f4f4f5;--mut:#94a3b8;--dim:#64748b;
+  --cyan:#38bdf8;--indigo:#818cf8;--acc:#6366f1;--acc2:#4f46e5;
+  --ok:#34d399;--ok-bg:rgba(52,211,153,.12);--ok-bd:rgba(52,211,153,.28);
+  --warn:#fbbf24;--warn-bg:rgba(251,191,36,.12);--warn-bd:rgba(251,191,36,.28);
+  --bad:#fb7185;--bad-bg:rgba(251,113,133,.12);--bad-bd:rgba(251,113,133,.3);
+  --cy-bg:rgba(56,189,248,.11);--cy-bd:rgba(56,189,248,.28);
+  --in-bg:rgba(129,140,248,.13);--in-bd:rgba(129,140,248,.3);
+  --sh:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.22);
+  --top-bg:rgba(9,9,11,.84);
+  --code-bg:#0a0c12;
+  --sw-off:#2a2f40;
+  --r:12px;
+}
+[data-theme="light"]{
+  --bg:#f5f7fa;--rail:#eef2f7;--surf:#ffffff;--surf2:#f8fafc;--surf3:#eff3f8;
+  --bdr:#e2e8f0;--bdr2:#cbd5e1;
+  --txt:#0f172a;--mut:#64748b;--dim:#94a3b8;
+  --cyan:#0284c7;--indigo:#4f46e5;--acc:#2563eb;--acc2:#1d4ed8;
+  --ok:#059669;--ok-bg:#ecfdf5;--ok-bd:#a7f3d0;
+  --warn:#d97706;--warn-bg:#fffbeb;--warn-bd:#fde68a;
+  --bad:#e11d48;--bad-bg:#fff1f2;--bad-bd:#fecdd3;
+  --cy-bg:#f0f9ff;--cy-bd:#bae6fd;
+  --in-bg:#eef2ff;--in-bd:#c7d2fe;
+  --sh:0 1px 2px rgba(15,23,42,.04),0 6px 20px rgba(15,23,42,.05);
+  --top-bg:rgba(245,247,250,.88);
+  --code-bg:#f1f5f9;
+  --sw-off:#cbd5e1;
+}
 *{box-sizing:border-box}
-body{margin:0;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt)}
-.wrap{max-width:1180px;margin:0 auto;padding:18px 20px 48px}
-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--bdr)}
-.brand{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
-.brand h1{margin:0;font-size:17px;font-weight:700;white-space:nowrap}
-.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--bdr);background:var(--sub);color:var(--mut);white-space:nowrap}
-.pill.btn-pill{cursor:pointer}
-.pill.btn-pill:hover{border-color:var(--acc)}
+html,body{margin:0;padding:0;min-height:100vh}
+body{
+  background:var(--bg);color:var(--txt);
+  font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  display:flex;
+  -webkit-font-smoothing:antialiased;
+}
+button,input,select,textarea{font-family:inherit}
+
+/* Left Sidebar Rail */
+.rail{
+  width:244px;flex:0 0 244px;background:var(--rail);border-right:1px solid var(--bdr);
+  display:flex;flex-direction:column;padding:16px 12px;position:sticky;top:0;height:100vh;overflow-y:auto;
+}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;border-bottom:1px solid var(--bdr);margin-bottom:12px}
+.brand-mark{
+  width:32px;height:32px;border-radius:9px;flex:0 0 32px;
+  background:linear-gradient(135deg,#38bdf8,#6366f1 55%,#34d399);
+  display:grid;place-items:center;box-shadow:0 4px 16px rgba(56,189,248,.28);
+}
+.brand-name{font-size:14.5px;font-weight:800;letter-spacing:-.25px;line-height:1.2}
+.brand-ver{font-size:11px;color:var(--mut);font-family:ui-monospace,Consolas,Menlo,monospace}
+
+.nav-grp{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);padding:12px 10px 6px}
+.nav-btn{
+  width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;
+  border:1px solid transparent;background:transparent;color:var(--mut);
+  font-size:13px;font-weight:500;cursor:pointer;text-align:left;position:relative;margin-bottom:2px;
+  transition:background .14s,color .14s,border-color .14s;
+}
+.nav-btn svg{flex:0 0 16px;opacity:.75}
+.nav-btn:hover{background:var(--surf2);color:var(--txt)}
+.nav-btn.active{background:var(--surf);color:var(--txt);border-color:var(--bdr2);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.nav-btn.active svg{opacity:1;color:var(--cyan)}
+.nav-btn.active::before{
+  content:"";position:absolute;left:-1px;top:7px;bottom:7px;width:3px;border-radius:0 3px 3px 0;
+  background:linear-gradient(180deg,var(--cyan),var(--indigo));
+}
+.nav-cnt{
+  margin-left:auto;font-size:11px;font-family:ui-monospace,Consolas,monospace;
+  padding:1px 6px;border-radius:6px;background:var(--surf2);border:1px solid var(--bdr);color:var(--mut);
+  font-variant-numeric:tabular-nums;
+}
+.nav-cnt.live{color:var(--cyan);background:var(--cy-bg);border-color:var(--cy-bd)}
+
+.rail-foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--bdr);display:flex;flex-direction:column;gap:8px}
+.dock{background:var(--surf);border:1px solid var(--bdr);border-radius:10px;padding:10px 12px}
+.dock-hd{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;flex:0 0 8px;background:var(--dim)}
+.dot.ok{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.dot.warn{background:var(--warn);box-shadow:0 0 8px var(--warn)}
+.dot.bad{background:var(--bad)}
+.dock-line{font-size:11px;color:var(--mut);font-family:ui-monospace,Consolas,monospace;margin-top:4px;line-height:1.55;overflow-wrap:anywhere}
+.dock-tok{font-size:11px;color:var(--indigo);font-family:ui-monospace,Consolas,monospace;margin-top:3px}
+
+/* Main Workspace */
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{
+  min-height:58px;position:sticky;top:0;z-index:20;
+  border-bottom:1px solid var(--bdr);padding:10px 26px;
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
+  background:var(--top-bg);backdrop-filter:blur(12px);
+}
+.top-left{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.top-left h1{margin:0;font-size:15.5px;font-weight:700;letter-spacing:-.2px;white-space:nowrap}
+.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+.content{padding:22px 26px 56px;max-width:1280px;width:100%}
+
+/* Pills & Badges */
+.pill{
+  display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;
+  font-size:11px;font-weight:600;border:1px solid var(--bdr);background:var(--surf2);color:var(--mut);
+  white-space:nowrap;
+}
+.pill.ok{color:var(--ok);background:var(--ok-bg);border-color:var(--ok-bd)}
+.pill.warn{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-bd)}
+.pill.bad{color:var(--bad);background:var(--bad-bg);border-color:var(--bad-bd)}
+.pill.cy{color:var(--cyan);background:var(--cy-bg);border-color:var(--cy-bd)}
+.pill.acc{color:var(--indigo);background:var(--in-bg);border-color:var(--in-bd)}
+
+/* Buttons */
+.btn{
+  background:var(--surf);color:var(--txt);border:1px solid var(--bdr2);border-radius:8px;
+  padding:6px 12px;cursor:pointer;font-size:12px;font-weight:600;
+  display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
+  transition:border-color .14s,background .14s,transform .08s;
+}
+.btn:hover{border-color:var(--cyan);background:var(--surf2)}
+.btn:active{transform:translateY(1px)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.sm{padding:4px 9px;font-size:11.5px;border-radius:7px}
+.btn.primary{background:linear-gradient(135deg,var(--acc),var(--acc2));border-color:transparent;color:#fff;box-shadow:0 2px 10px rgba(99,102,241,.28)}
+.btn.primary:hover{filter:brightness(1.08);border-color:transparent}
+.btn.danger{color:var(--bad);background:var(--bad-bg);border-color:var(--bad-bd)}
+.btn.danger:hover{border-color:var(--bad)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--mut)}
+.btn.ghost:hover{background:var(--surf2);color:var(--txt)}
+
+/* Grids & Cards */
+.grid{display:grid;gap:16px}
+.grid-2{grid-template-columns:repeat(auto-fit,minmax(360px,1fr))}
+.grid-3{grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
+.hero-kpis{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:16px}
+.split-ov{display:grid;grid-template-columns:1.15fr 1fr;gap:16px}
+.card{
+  background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);
+  padding:18px 20px;box-shadow:var(--sh);
+}
+.card.accent-card{
+  border-color:var(--cy-bd);
+  background:linear-gradient(145deg,var(--surf),var(--surf2));
+}
+.card-hd{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.card-hd h2{margin:0;font-size:14px;font-weight:700;display:flex;align-items:center;gap:8px}
+.eyebrow{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);font-family:ui-monospace,Consolas,monospace}
+.muted{color:var(--mut);font-size:12px}
+.mono{font-family:ui-monospace,Consolas,Menlo,monospace;font-size:11.5px;overflow-wrap:anywhere}
+
+/* Telemetry Radial Gauges (Cherry-picked from Concept B) */
+.gauge-card{display:flex;align-items:center;gap:16px}
+.ring-box{width:84px;height:84px;position:relative;flex:0 0 84px}
+.ring-box svg{display:block;transform:rotate(-90deg)}
+.ring-track{fill:none;stroke:var(--surf3);stroke-width:8}
+.ring-fill{fill:none;stroke-width:8;stroke-linecap:round;transition:stroke-dashoffset .45s ease}
+.ring-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:ui-monospace,Consolas,monospace}
+.ring-center b{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+.ring-center span{font-size:9.5px;color:var(--mut);letter-spacing:.04em}
+.kpi-title{font-size:12px;color:var(--mut);font-weight:600}
+.kpi-main{font-size:21px;font-weight:800;letter-spacing:-.4px;margin:3px 0;font-variant-numeric:tabular-nums}
+.kpi-main small{font-size:12.5px;font-weight:500;color:var(--mut)}
+.persona-name{font-size:19px;font-weight:800;letter-spacing:-.35px;margin:4px 0 3px;color:var(--txt)}
+
+/* Engine Matrix (7 tiles: sandbox + 6 GPU engines) */
+.eng-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:10px}
+.eng-tile{
+  background:var(--surf2);border:1px solid var(--bdr);border-radius:10px;padding:12px 14px;
+  display:flex;flex-direction:column;gap:6px;transition:border-color .15s;
+}
+.eng-tile:hover{border-color:var(--bdr2)}
+.eng-tile.is-ok{border-left:3px solid var(--ok)}
+.eng-tile.is-cy{border-left:3px solid var(--cyan)}
+.eng-tile.is-warn{border-left:3px solid var(--warn)}
+.eng-tile.is-bad{border-left:3px solid var(--bad)}
+.eng-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.eng-name{font-weight:700;font-size:13px;display:flex;align-items:center;gap:7px}
+
+/* Tactile Toggle Switches (Cherry-picked from Concept C) */
+.sw-group{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.sw-btn{
+  display:inline-flex;align-items:center;gap:7px;padding:4px 10px 4px 6px;border-radius:999px;
+  border:1px solid var(--bdr);background:var(--surf2);color:var(--mut);
+  font-size:11.5px;font-weight:600;cursor:pointer;transition:border-color .14s,background .14s,color .14s;
+}
+.sw-btn:hover{border-color:var(--cyan)}
+.sw-btn .sw-track{
+  width:28px;height:16px;border-radius:999px;background:var(--sw-off);position:relative;
+  transition:background .18s;flex:0 0 28px;
+}
+.sw-btn .sw-track::after{
+  content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;
+  background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.28);transition:transform .18s;
+}
+.sw-btn.on{color:var(--txt);background:var(--ok-bg);border-color:var(--ok-bd)}
+.sw-btn.on .sw-track{background:var(--ok)}
+.sw-btn.on .sw-track::after{transform:translateX(12px)}
+.sw-btn.warn-on{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-bd)}
+.sw-btn.warn-on .sw-track{background:var(--warn)}
+.sw-btn.warn-on .sw-track::after{transform:translateX(12px)}
+
+/* Rows & Lists */
+.list-row{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:12px;
+  padding:13px 0;border-top:1px solid var(--bdr);
+}
+.list-row:first-child{border-top:none;padding-top:2px}
+.list-row:last-child{padding-bottom:2px}
+
+/* Peer Cards & MCP Snippet Tabs */
+.peer-card{
+  background:var(--surf2);border:1px solid var(--bdr);border-radius:11px;padding:14px 16px;margin-bottom:12px;
+}
+.peer-card:last-child{margin-bottom:0}
+.peer-hd{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px}
+.snip-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:10px}
+.seg-mini{display:inline-flex;gap:3px;padding:3px;border-radius:8px;background:var(--surf);border:1px solid var(--bdr)}
+.seg-mini button{
+  border:none;background:transparent;color:var(--mut);padding:3px 9px;border-radius:6px;
+  font-size:11px;font-weight:600;cursor:pointer;
+}
+.seg-mini button.active{background:var(--surf3);color:var(--txt)}
+pre.code-box{
+  margin:8px 0 0;padding:11px 13px;border-radius:9px;background:var(--code-bg);
+  border:1px solid var(--bdr);overflow:auto;font-family:ui-monospace,Consolas,Menlo,monospace;
+  font-size:11.5px;line-height:1.48;max-height:210px;color:var(--txt);
+}
+
+/* Forms */
 .dir-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .dir-bar input[type=text]{flex:1 1 280px;min-width:220px}
 .dir-bar select{width:auto;min-width:175px}
-details.adv{margin-top:10px;border:1px dashed var(--bdr);border-radius:8px;padding:8px 12px;background:var(--sub)}
+input[type=text],input[type=number],select,textarea{
+  width:100%;background:var(--surf2);color:var(--txt);border:1px solid var(--bdr2);
+  border-radius:8px;padding:8px 10px;font-family:ui-monospace,Consolas,Menlo,monospace;font-size:12px;
+  transition:border-color .15s,box-shadow .15s;
+}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 0 3px var(--cy-bg)}
+label.fld{display:block;margin-bottom:12px}
+label.fld>span{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;color:var(--mut);margin-bottom:5px;font-weight:600}
+.checks{display:flex;gap:7px;flex-wrap:wrap;margin:4px 0}
+.checks label{
+  display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;
+  border:1px solid var(--bdr);background:var(--surf2);cursor:pointer;font-size:12px;font-weight:500;
+}
+.checks label:hover{border-color:var(--bdr2)}
+.checks input[type=checkbox]{accent-color:var(--acc);cursor:pointer}
+details.adv{margin-top:10px;border:1px dashed var(--bdr2);border-radius:9px;padding:9px 12px;background:var(--surf2)}
 details.adv>summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--mut);user-select:none}
 details.adv[open]>summary{margin-bottom:10px;color:var(--txt)}
-.pill.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
-.pill.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
-.pill.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent)}
-.pill.acc{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 40%,transparent)}
-nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
-nav button{background:transparent;color:var(--mut);border:1px solid transparent;border-radius:8px;padding:7px 14px;cursor:pointer;font-weight:600}
-nav button:hover{background:var(--sub);color:var(--txt)}
-nav button.active{background:var(--surf);color:var(--txt);border-color:var(--bdr)}
-.grid{display:grid;gap:12px}
-.grid-3{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
-.grid-2{grid-template-columns:repeat(auto-fit,minmax(360px,1fr))}
-.card{background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:14px 16px}
-.card h2{margin:0 0 10px;font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px}
-.muted{color:var(--mut);font-size:12px}
-.bar{height:8px;background:var(--sub);border-radius:99px;overflow:hidden;margin:6px 0}
-.bar>i{display:block;height:100%;background:var(--acc)}
-.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--bdr)}
-.row:first-of-type{border-top:none}
-button.btn{background:var(--sub);color:var(--txt);border:1px solid var(--bdr);border-radius:7px;padding:6px 12px;cursor:pointer;font-size:12px;font-weight:600}
-button.btn:hover{border-color:var(--acc)}
-button.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
-button.btn.primary:hover{background:var(--acc2)}
-button.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
-.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-input[type=text],input[type=number],select,textarea{width:100%;background:var(--sub);color:var(--txt);border:1px solid var(--bdr);border-radius:7px;padding:7px 9px;font:12px/1.4 ui-monospace,Consolas,monospace}
-label.fld{display:block;margin-bottom:10px}
-label.fld>span{display:block;font-size:11px;color:var(--mut);margin-bottom:4px;font-weight:600}
-.checks{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0}
-.checks label{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:6px;border:1px solid var(--bdr);background:var(--sub);cursor:pointer;font-size:12px}
-.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}
-.toast{position:fixed;right:18px;bottom:18px;background:var(--surf);border:1px solid var(--bdr);padding:10px 14px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);display:none;max-width:420px;z-index:99}
-.toast.show{display:block}
-.toast.err{border-color:var(--bad);color:var(--bad)}
-pre{margin:6px 0 0;padding:10px;border-radius:7px;background:var(--sub);border:1px solid var(--bdr);overflow:auto;font-size:11px;max-height:220px}
+
+/* Tables */
+.tbl-wrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:12px}
-th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--bdr);vertical-align:top}
-th{color:var(--mut);font-weight:600;font-size:11px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--bdr);vertical-align:middle}
+th{color:var(--dim);font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+tbody tr:hover{background:var(--surf2)}
+tbody tr:last-child td{border-bottom:none}
+
+/* Workflows */
+.wf-wrap{display:flex;flex-wrap:wrap;gap:6px}
+
+/* Toast */
+.toast{
+  position:fixed;right:20px;bottom:20px;background:var(--surf);border:1px solid var(--bdr2);
+  padding:11px 16px;border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.38);
+  display:none;max-width:440px;z-index:99;font-size:12.5px;font-weight:500;
+}
+.toast.show{display:flex;align-items:center;gap:8px}
+.toast.ok{border-color:var(--ok-bd);color:var(--ok)}
+.toast.err{border-color:var(--bad-bd);color:var(--bad)}
+
 .hide{display:none!important}
+
+/* Responsive collapse on narrow viewports */
+@media (max-width:960px){
+  body{flex-direction:column}
+  .rail{width:100%;flex:none;height:auto;position:static;border-right:none;border-bottom:1px solid var(--bdr);padding:12px 14px}
+  .brand{padding-bottom:10px;margin-bottom:8px}
+  .nav-grp,.rail-foot{display:none}
+  #tabs{display:flex;flex-wrap:wrap;gap:4px}
+  .nav-btn{width:auto;padding:6px 10px;font-size:12px}
+  .nav-btn.active::before{display:none}
+  .hero-kpis,.split-ov{grid-template-columns:1fr}
+  .topbar,.content{padding-left:16px;padding-right:16px}
+}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div class="brand">
-      <h1>GPU MCP v2</h1>
-      <span id="verPill" class="pill acc">v2.0.0</span>
-      <span id="listenPill" class="pill">未绑定对端</span>
+<aside class="rail">
+  <div class="brand">
+    <div class="brand-mark">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3"/></svg>
+    </div>
+    <div>
+      <div class="brand-name">MCP Harbor</div>
+      <div class="brand-ver" id="verPill">v2.0.0</div>
+    </div>
+  </div>
+
+  <div id="tabs">
+    <div class="nav-grp">Console</div>
+    <button class="nav-btn active" data-tab="overview">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+      <span>总览 &amp; 算力</span>
+    </button>
+    <button class="nav-btn" data-tab="peers">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <span>对端 &amp; 接入</span>
+      <span class="nav-cnt" id="cntPeers">0</span>
+    </button>
+    <button class="nav-btn" data-tab="workspaces">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      <span>放行目录 &amp; 工作区</span>
+      <span class="nav-cnt" id="cntDirs">0</span>
+    </button>
+    <button class="nav-btn" data-tab="jobs">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+      <span>任务队列</span>
+      <span class="nav-cnt" id="cntJobs">0</span>
+    </button>
+
+    <div class="nav-grp">Security &amp; Runtime</div>
+    <button class="nav-btn" data-tab="fingerprint">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>设备伪装 &amp; 防指纹</span>
+    </button>
+    <button class="nav-btn" data-tab="engines">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>底层引擎配置</span>
+    </button>
+  </div>
+
+  <div class="rail-foot">
+    <div class="dock">
+      <div class="dock-hd"><span class="dot" id="listenDot"></span><span id="listenTitle">未绑定监听</span></div>
+      <div class="dock-line" id="listenPill">尚未配置私网对端</div>
+      <div class="dock-tok" id="schemaPill">Compact 5 工具 (~750 tok)</div>
+    </div>
+  </div>
+</aside>
+
+<main class="main">
+  <header class="topbar">
+    <div class="top-left">
+      <h1 id="pageTitle">总览 &amp; 算力监控</h1>
       <span id="personaPill" class="pill ok">防指纹保护已开启</span>
-      <span id="schemaPill" class="pill ok">Compact 5 工具</span>
+      <span id="kernelPill" class="pill cy">内核沙箱就绪</span>
     </div>
     <div class="actions">
-      <button class="btn" id="btnRefresh">刷新</button>
-      <button class="btn" id="btnPrivacy">配置防火墙隔离</button>
-      <button class="btn danger" id="btnStopAll">停止所有编辑器</button>
-      <button class="btn" id="btnTheme">明/暗</button>
+      <button class="btn" id="btnRefresh" type="button">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        刷新
+      </button>
+      <button class="btn" id="btnPrivacy" type="button">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        防火墙隔离
+      </button>
+      <button class="btn danger" id="btnStopAll" type="button">停止所有编辑器</button>
+      <button class="btn" id="btnTheme" type="button" title="切换明暗主题">☀ 浅色</button>
     </div>
   </header>
 
-  <nav id="tabs">
-    <button data-tab="overview" class="active">总览 &amp; 算力</button>
-    <button data-tab="peers">对端 &amp; 权限</button>
-    <button data-tab="workspaces">工作区 &amp; 放行目录</button>
-    <button data-tab="fingerprint">设备伪装 &amp; 防指纹</button>
-    <button data-tab="engines">底层引擎配置</button>
-    <button data-tab="jobs">任务记录</button>
-  </nav>
+  <div class="content">
+    <!-- TAB: OVERVIEW -->
+    <section id="tab-overview" class="grid">
+      <div class="hero-kpis" id="metricCards"></div>
 
-  <!-- TAB: OVERVIEW -->
-  <section id="tab-overview" class="grid">
-    <div class="grid grid-3" id="metricCards"></div>
-    <div class="card">
-      <h2>6 大底层 GPU 引擎 + 跨平台内核沙箱 <span class="muted" id="privStatus"></span></h2>
-      <div class="grid grid-3" id="engineCards"></div>
-    </div>
-    <div class="card">
-      <h2>ComfyUI 工作流 <span class="muted" id="wfCount"></span></h2>
-      <div id="wfList" class="muted">加载中...</div>
-    </div>
-  </section>
+      <div class="card">
+        <div class="card-hd">
+          <h2>6 大底层 GPU 引擎 + 跨平台内核沙箱</h2>
+          <span class="muted" id="privStatus"></span>
+        </div>
+        <div class="eng-grid" id="engineCards"></div>
+      </div>
 
-  <!-- TAB: PEERS -->
-  <section id="tab-peers" class="grid grid-2 hide">
-    <div class="card">
-      <h2>已授权对端（宿主机无需存项目代码，按对端隔离临时工作区）</h2>
-      <div id="peerList"></div>
-    </div>
-    <div class="card">
-      <h2>新增 / 编辑对端</h2>
-      <div class="actions" style="margin-bottom:10px">
-        <button class="btn" id="btnPresetWin11">填入私网 VM 模板</button>
-        <button class="btn" id="btnPresetTs">填入 Tailscale VPS 预设</button>
-      </div>
-      <label class="fld"><span>对端 ID</span><input type="text" id="peerId" placeholder="win11-vm"></label>
-      <label class="fld"><span>名称</span><input type="text" id="peerName" placeholder="Win11 Private VM"></label>
-      <div class="grid grid-2">
-        <label class="fld"><span>对端 IP (peer_ip)</span><input type="text" id="peerIp" placeholder="10.0.0.2"></label>
-        <label class="fld"><span>宿主机监听 IP (listen_ip)</span><input type="text" id="peerListen" placeholder="10.0.0.1"></label>
-      </div>
-      <label class="fld"><span>网络类型</span>
-        <select id="peerNet">
-          <option value="private_wg">private_wg（Win11 VM WireGuard / VMnet1 私网）</option>
-          <option value="tailscale">tailscale（Tailscale 100.64/10 节点校验）</option>
-        </select>
-      </label>
-      <div class="fld">
-        <span>允许该对端调用的能力（勾选 <b>sandbox</b> 即可在内核沙箱中运行脚本与测试）</span>
-        <div class="checks" id="peerModules"></div>
-      </div>
-      <div class="checks" style="margin-bottom:10px">
-        <label><input type="checkbox" id="peerEnabled" checked> 启用对端</label>
-        <label title="仅控制 Godot / Blender / UE 桌面引擎内的自定义脚本权限；与 sandbox 内核沙箱完全独立"><input type="checkbox" id="peerScripts"> 允许桌面引擎脚本 (Godot / Blender / UE)</label>
-      </div>
-      <label class="fld"><span>Bearer Token（留空自动生成 64 位随机十六进制）</span><input type="text" id="peerToken" placeholder="自动生成"></label>
-      <button class="btn primary" id="btnSavePeer">保存并立即生效监听</button>
-    </div>
-  </section>
+      <div class="split-ov">
+        <div class="card">
+          <div class="card-hd">
+            <h2>ComfyUI 工作流 <span class="pill" id="wfCount">0 个</span></h2>
+            <button class="btn sm" type="button" data-jump-tab="engines">配置目录</button>
+          </div>
+          <div id="wfList" class="wf-wrap muted">加载中...</div>
+        </div>
 
-  <!-- TAB: WORKSPACES & APPROVED DIRS -->
-  <section id="tab-workspaces" class="grid hide">
-    <div class="card">
-      <h2>
-        <span>服务端放行目录 <span class="muted" style="font-weight:400">（内核沙箱强隔离，选好文件夹即可一键放行传输与跑脚本）</span></span>
-      </h2>
-      <div class="dir-bar">
-        <input type="text" id="dirPath" placeholder="点击「选择目录」从文件管理器选取，或直接粘贴宿主机路径（如 E:\work\assets）">
-        <button class="btn" id="btnPickDir" type="button">📁 选择目录</button>
-        <select id="dirMode" title="访问权限模式">
-          <option value="rw_script">读写 + 沙箱脚本</option>
-          <option value="rw_only">仅读写文件（禁脚本）</option>
-          <option value="ro_script">只读 + 只读脚本</option>
-          <option value="ro_only">纯只读（仅下载）</option>
-        </select>
-        <button class="btn primary" id="btnSaveDir" type="button">+ 放行目录</button>
-        <button class="btn hide" id="btnCancelDirEdit" type="button">取消编辑</button>
+        <div class="card">
+          <div class="card-hd">
+            <h2>最近任务动态</h2>
+            <button class="btn sm" type="button" data-jump-tab="jobs">查看全部</button>
+          </div>
+          <div id="ovJobs" class="muted">暂无任务记录</div>
+        </div>
       </div>
-      <details class="adv" id="dirAdv">
-        <summary>高级选项（自定义 workspace_id / 指定授权对端，默认自动生成并授权全部对端）</summary>
-        <div class="grid grid-2">
-          <label class="fld" style="margin-bottom:0"><span>目录 ID（留空自动根据文件夹名生成）</span><input type="text" id="dirId" placeholder="自动生成"></label>
-          <div class="fld" style="margin-bottom:0">
-            <span>允许访问的对端</span>
-            <div class="checks" id="dirPeers"></div>
+    </section>
+
+    <!-- TAB: PEERS -->
+    <section id="tab-peers" class="grid grid-2 hide">
+      <div class="card">
+        <div class="card-hd">
+          <h2>已授权私网对端</h2>
+          <span class="muted">零宿主机项目配置 · 按对端自动隔离工作区</span>
+        </div>
+        <div id="peerList"></div>
+      </div>
+      <div class="card">
+        <div class="card-hd">
+          <h2>新增 / 编辑对端</h2>
+          <div class="actions">
+            <button class="btn sm" id="btnPresetWin11" type="button">私网 VM 模板</button>
+            <button class="btn sm" id="btnPresetTs" type="button">Tailscale 预设</button>
           </div>
         </div>
-      </details>
-      <div id="dirList" style="margin-top:12px"></div>
-    </div>
-    <div class="card">
-      <h2>
-        <span>服务端按需创建的临时工作区（零宿主机项目配置，闲置超过 <span id="ttlDays">14</span> 天自动清理）</span>
-        <button class="btn" id="btnPruneWs">清理闲置工作区</button>
-      </h2>
-      <table>
-        <thead><tr><th>所属对端</th><th>Workspace ID</th><th>文件数</th><th>占用空间</th><th>操作</th></tr></thead>
-        <tbody id="wsRows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- TAB: FINGERPRINT & SPOOFING -->
-  <section id="tab-fingerprint" class="card hide">
-    <h2>
-      <span>设备指纹保护与硬件伪装（客户端无法获取真实宿主机指纹）</span>
-      <div class="actions">
-        <button class="btn" id="btnRand5090">随机并伪装为 RTX 5090</button>
-        <button class="btn primary" id="btnRandPersona">一键随机全套指纹</button>
+        <div class="grid grid-2" style="gap:10px">
+          <label class="fld"><span>对端 ID</span><input type="text" id="peerId" placeholder="private-vm"></label>
+          <label class="fld"><span>显示名称</span><input type="text" id="peerName" placeholder="Private VM"></label>
+        </div>
+        <div class="grid grid-2" style="gap:10px">
+          <label class="fld"><span>对端 IP (peer_ip)</span><input type="text" id="peerIp" placeholder="10.0.0.2"></label>
+          <label class="fld"><span>宿主机监听 IP (listen_ip)</span><input type="text" id="peerListen" placeholder="10.0.0.1"></label>
+        </div>
+        <label class="fld"><span>网络类型</span>
+          <select id="peerNet">
+            <option value="private_wg">private_wg（WireGuard / VMnet 私网隧道）</option>
+            <option value="tailscale">tailscale（Tailscale 100.64/10 节点校验）</option>
+          </select>
+        </label>
+        <div class="fld">
+          <span>允许该对端调用的能力（勾选 <b>sandbox</b> 即可在内核沙箱跑脚本与装依赖）</span>
+          <div class="checks" id="peerModules"></div>
+        </div>
+        <div class="checks" style="margin-bottom:12px">
+          <label><input type="checkbox" id="peerEnabled" checked> 启用对端</label>
+          <label title="仅控制 Godot / Blender / UE 桌面引擎内的自定义脚本权限；与 sandbox 内核沙箱完全独立"><input type="checkbox" id="peerScripts"> 允许桌面引擎脚本 (Godot / Blender / UE)</label>
+        </div>
+        <label class="fld"><span>Bearer Token（留空自动生成 64 位随机十六进制）</span><input type="text" id="peerToken" placeholder="留空自动生成"></label>
+        <button class="btn primary" id="btnSavePeer" type="button">保存并立即生效监听</button>
       </div>
-    </h2>
-    <p class="muted" style="margin:0 0 12px">
-      宿主机真实显卡型号（含区域后缀如 5090 D）、GPU UUID、MachineGuid、Windows SID、CPU、MAC、主机名、用户名、路径、IP 与本地时区均自动收入内存脱敏库，并在 MCP 响应、日志、文件下载（含 PNG/JPEG/WebP/GLB 元数据剥离）与内核沙箱运行时全链路拦截或替换为下方伪装身份。
-    </p>
-    <div class="grid grid-3">
-      <label class="fld"><span>保护策略</span>
-        <select id="fpStrategy">
-          <option value="spoof">spoof — 伪装替换为下方设备信息（如 RTX 5090）</option>
-          <option value="redact">redact — 严格脱敏为 [hardware] / [redacted]</option>
-        </select>
-      </label>
-      <label class="fld"><span>GPU 快速预设（可选，填入后可继续自定义）</span>
-        <select id="fpGpuPreset"><option value="">-- 选择预设显卡 --</option></select>
-      </label>
-      <label class="fld"><span>CPU 快速预设（可选）</span>
-        <select id="fpCpuPreset"><option value="">-- 选择预设 CPU --</option></select>
-      </label>
-    </div>
-    <div class="grid grid-3">
-      <label class="fld"><span>伪装 GPU 型号</span><input type="text" id="fpGpuName" placeholder="NVIDIA GeForce RTX 5090"></label>
-      <label class="fld"><span>伪装显存 (MiB)</span><input type="number" id="fpGpuVram" min="1024" max="1048576"></label>
-      <label class="fld"><span>伪装驱动版本</span><input type="text" id="fpGpuDriver" placeholder="572.60"></label>
-      <label class="fld"><span>伪装 GPU UUID</span><input type="text" id="fpGpuUuid"></label>
-      <label class="fld"><span>伪装 PCI Bus ID</span><input type="text" id="fpPciBus" placeholder="00000000:01:00.0"></label>
-      <label class="fld"><span>伪装 CPU 型号</span><input type="text" id="fpCpuName"></label>
-      <label class="fld"><span>伪装 CPU 核数</span><input type="number" id="fpCpuCores" min="1" max="256"></label>
-      <label class="fld"><span>伪装内存 (GB)</span><input type="number" id="fpRamGb" min="4" max="4096"></label>
-      <label class="fld"><span>伪装主机名</span><input type="text" id="fpHostname"></label>
-      <label class="fld"><span>伪装用户名</span><input type="text" id="fpUsername"></label>
-      <label class="fld"><span>伪装 Machine ID</span><input type="text" id="fpMachineId"></label>
-      <label class="fld"><span>伪装 MAC 地址</span><input type="text" id="fpMac"></label>
-      <label class="fld"><span>伪装时区</span><input type="text" id="fpTz" placeholder="UTC"></label>
-      <label class="fld"><span>伪装区域语言</span><input type="text" id="fpLocale" placeholder="en_US.UTF-8"></label>
-    </div>
-    <div class="actions" style="margin-top:8px">
-      <button class="btn primary" id="btnSavePersona">保存自定义设备指纹（立即生效）</button>
-    </div>
-  </section>
+    </section>
 
-  <!-- TAB: ENGINES -->
-  <section id="tab-engines" class="card hide">
-    <h2>底层引擎二进制路径与并发策略</h2>
-    <div class="grid grid-2">
-      <label class="fld"><span>ComfyUI URL (仅限 127.0.0.1)</span><input type="text" id="eComfyUrl"></label>
-      <label class="fld"><span>ComfyUI 工作流目录（每行一个） <button class="btn" id="btnPickWfDir" type="button" style="padding:2px 8px;margin-left:6px;font-size:11px">📁 选目录追加</button></span><textarea id="eWfDirs" rows="2"></textarea></label>
-      <label class="fld"><span>UnrealEditor-LocalGpu.exe</span><input type="text" id="eUnreal"></label>
-      <label class="fld"><span>Godot-LocalGpu.exe</span><input type="text" id="eGodot"></label>
-      <label class="fld"><span>blender-local-gpu.exe</span><input type="text" id="eBlender"></label>
-      <label class="fld"><span>Unity-LocalGpu.exe</span><input type="text" id="eUnity"></label>
-      <label class="fld"><span>unity-cli-local-gpu.exe</span><input type="text" id="eUnityCli"></label>
-      <label class="fld"><span>VRoidStudio-LocalGpu.exe</span><input type="text" id="eVroid"></label>
-      <label class="fld"><span>内核沙箱 Python 路径（留空自动用当前 Python，可指向项目 venv） <button class="btn" id="btnPickPy" type="button" style="padding:2px 8px;margin-left:6px;font-size:11px">📁 选择文件</button></span><input type="text" id="eSandboxPy" placeholder="自动检测"></label>
-      <label class="fld"><span>最大渲染并发数（留空按 RAM+VRAM 自动调度）</span><input type="number" id="eConc" min="1" max="32" placeholder="自动"></label>
-    </div>
-    <div class="checks" style="margin:10px 0 14px">
-      <label><input type="checkbox" id="eReqFw" checked> 强制校验 Windows 防火墙出站阻断 (推荐开启)</label>
-    </div>
-    <button class="btn primary" id="btnSaveEngines">保存引擎配置</button>
-  </section>
+    <!-- TAB: WORKSPACES & APPROVED DIRS -->
+    <section id="tab-workspaces" class="grid hide">
+      <div class="card">
+        <div class="card-hd">
+          <h2>服务端放行目录 <span class="pill cy">内核沙箱强隔离</span></h2>
+          <span class="muted">选中宿主机目录即可一键放行传输、安全 Git、依赖下载与离线沙箱脚本</span>
+        </div>
+        <div class="dir-bar">
+          <input type="text" id="dirPath" placeholder="点击「选择目录」从文件管理器选取，或直接粘贴宿主机路径">
+          <button class="btn" id="btnPickDir" type="button">选择目录</button>
+          <select id="dirMode" title="访问权限模式">
+            <option value="rw_script">读写 + 沙箱脚本</option>
+            <option value="rw_only">仅读写文件（禁脚本）</option>
+            <option value="ro_script">只读 + 只读脚本</option>
+            <option value="ro_only">纯只读（仅下载）</option>
+          </select>
+          <button class="btn primary" id="btnSaveDir" type="button">+ 放行目录</button>
+          <button class="btn hide" id="btnCancelDirEdit" type="button">取消编辑</button>
+        </div>
+        <details class="adv" id="dirAdv">
+          <summary>高级选项（自定义 workspace_id / 指定授权对端，默认自动生成并授权全部对端）</summary>
+          <div class="grid grid-2" style="gap:12px">
+            <label class="fld" style="margin-bottom:0"><span>目录 ID（留空自动根据文件夹名生成）</span><input type="text" id="dirId" placeholder="自动生成"></label>
+            <div class="fld" style="margin-bottom:0">
+              <span>允许访问的对端</span>
+              <div class="checks" id="dirPeers"></div>
+            </div>
+          </div>
+        </details>
+        <div id="dirList" style="margin-top:14px"></div>
+      </div>
 
-  <!-- TAB: JOBS -->
-  <section id="tab-jobs" class="card hide">
-    <h2>最近任务 (40 条)</h2>
-    <table>
-      <thead><tr><th>ID</th><th>引擎 / 操作</th><th>工作区</th><th>状态</th><th>产物 / 错误</th><th>操作</th></tr></thead>
-      <tbody id="jobRows"></tbody>
-    </table>
-  </section>
-</div>
+      <div class="card">
+        <div class="card-hd">
+          <h2>按需临时工作区 <span class="muted" style="font-weight:400">（闲置超过 <span id="ttlDays">14</span> 天自动清理）</span></h2>
+          <button class="btn sm" id="btnPruneWs" type="button">清理闲置工作区</button>
+        </div>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>所属对端</th><th>Workspace ID</th><th>文件数</th><th>占用空间</th><th>操作</th></tr></thead>
+            <tbody id="wsRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: FINGERPRINT & SPOOFING -->
+    <section id="tab-fingerprint" class="card hide">
+      <div class="card-hd">
+        <div>
+          <h2>设备指纹保护与硬件伪装</h2>
+          <div class="muted" style="margin-top:3px">宿主机真实硬件型号、GPU UUID、MachineGuid、路径、私网 IP 与时区全链路拦截或替换为伪装身份，图片/GLB 自动剥离元数据。</div>
+        </div>
+        <div class="actions">
+          <button class="btn" id="btnRand5090" type="button">伪装为 RTX 5090</button>
+          <button class="btn primary" id="btnRandPersona" type="button">一键随机全套指纹</button>
+        </div>
+      </div>
+      <div class="grid grid-3" style="gap:12px">
+        <label class="fld"><span>保护策略</span>
+          <select id="fpStrategy">
+            <option value="spoof">spoof — 伪装替换为下方设备信息（如 RTX 5090）</option>
+            <option value="redact">redact — 严格脱敏为 [hardware] / [redacted]</option>
+          </select>
+        </label>
+        <label class="fld"><span>GPU 快速预设</span>
+          <select id="fpGpuPreset"><option value="">-- 选择预设显卡 --</option></select>
+        </label>
+        <label class="fld"><span>CPU 快速预设</span>
+          <select id="fpCpuPreset"><option value="">-- 选择预设 CPU --</option></select>
+        </label>
+      </div>
+      <div class="grid grid-3" style="gap:12px">
+        <label class="fld"><span>伪装 GPU 型号</span><input type="text" id="fpGpuName" placeholder="NVIDIA GeForce RTX 5090"></label>
+        <label class="fld"><span>伪装显存 (MiB)</span><input type="number" id="fpGpuVram" min="1024" max="1048576"></label>
+        <label class="fld"><span>伪装驱动版本</span><input type="text" id="fpGpuDriver" placeholder="572.60"></label>
+        <label class="fld"><span>伪装 GPU UUID</span><input type="text" id="fpGpuUuid"></label>
+        <label class="fld"><span>伪装 PCI Bus ID</span><input type="text" id="fpPciBus" placeholder="00000000:01:00.0"></label>
+        <label class="fld"><span>伪装 CPU 型号</span><input type="text" id="fpCpuName"></label>
+        <label class="fld"><span>伪装 CPU 核数</span><input type="number" id="fpCpuCores" min="1" max="256"></label>
+        <label class="fld"><span>伪装内存 (GB)</span><input type="number" id="fpRamGb" min="4" max="4096"></label>
+        <label class="fld"><span>伪装主机名</span><input type="text" id="fpHostname"></label>
+        <label class="fld"><span>伪装用户名</span><input type="text" id="fpUsername"></label>
+        <label class="fld"><span>伪装 Machine ID</span><input type="text" id="fpMachineId"></label>
+        <label class="fld"><span>伪装 MAC 地址</span><input type="text" id="fpMac"></label>
+        <label class="fld"><span>伪装时区</span><input type="text" id="fpTz" placeholder="UTC"></label>
+        <label class="fld"><span>伪装区域语言</span><input type="text" id="fpLocale" placeholder="en_US.UTF-8"></label>
+      </div>
+      <div class="actions" style="margin-top:6px">
+        <button class="btn primary" id="btnSavePersona" type="button">保存自定义设备指纹（立即生效）</button>
+      </div>
+    </section>
+
+    <!-- TAB: ENGINES -->
+    <section id="tab-engines" class="card hide">
+      <div class="card-hd">
+        <h2>底层引擎二进制路径与并发策略</h2>
+        <span class="muted">留空项将保持未配置，不阻塞其他引擎运行</span>
+      </div>
+      <div class="grid grid-2" style="gap:12px">
+        <label class="fld"><span>ComfyUI URL（仅限 127.0.0.1）</span><input type="text" id="eComfyUrl"></label>
+        <label class="fld"><span>ComfyUI 工作流目录（每行一个） <button class="btn sm" id="btnPickWfDir" type="button">选目录追加</button></span><textarea id="eWfDirs" rows="2"></textarea></label>
+        <label class="fld"><span>UnrealEditor-LocalGpu.exe</span><input type="text" id="eUnreal"></label>
+        <label class="fld"><span>Godot-LocalGpu.exe</span><input type="text" id="eGodot"></label>
+        <label class="fld"><span>blender-local-gpu.exe</span><input type="text" id="eBlender"></label>
+        <label class="fld"><span>Unity-LocalGpu.exe</span><input type="text" id="eUnity"></label>
+        <label class="fld"><span>unity-cli-local-gpu.exe</span><input type="text" id="eUnityCli"></label>
+        <label class="fld"><span>VRoidStudio-LocalGpu.exe</span><input type="text" id="eVroid"></label>
+        <label class="fld"><span>内核沙箱默认 Python（留空自动探测；工作区含 .venv 时自动优先） <button class="btn sm" id="btnPickPy" type="button">选择文件</button></span><input type="text" id="eSandboxPy" placeholder="自动检测"></label>
+        <label class="fld"><span>最大渲染并发数（留空按 RAM + VRAM 自动调度）</span><input type="number" id="eConc" min="1" max="32" placeholder="自动"></label>
+      </div>
+      <div class="checks" style="margin:6px 0 16px">
+        <label><input type="checkbox" id="eReqFw" checked> 强制校验 Windows 防火墙出站阻断（推荐开启）</label>
+      </div>
+      <button class="btn primary" id="btnSaveEngines" type="button">保存引擎配置</button>
+    </section>
+
+    <!-- TAB: JOBS -->
+    <section id="tab-jobs" class="card hide">
+      <div class="card-hd">
+        <h2>最近任务记录（40 条）</h2>
+        <span class="muted">每 10 秒自动刷新</span>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>ID</th><th>引擎 / 操作</th><th>工作区</th><th>状态</th><th>产物 / 详情</th><th>操作</th></tr></thead>
+          <tbody id="jobRows"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
 <div id="toast" class="toast"></div>
 
 <script nonce="__ADMIN_TOKEN__">
@@ -266,12 +585,33 @@ let STATE = null;
 let enginesDirty = false;
 let fpDirty = false;
 let editingDirId = null;
+const peerSnippetMode = {};
+const peerTokenVisible = {};
+const TAB_TITLES = {
+  overview: '总览 & 算力监控',
+  peers: '对端 & 接入管理',
+  workspaces: '放行目录 & 临时工作区',
+  fingerprint: '设备伪装 & 防指纹策略',
+  engines: '底层引擎路径 & 并发配置',
+  jobs: '任务执行队列',
+};
 const $ = id => document.getElementById(id);
+
+function initTheme(){
+  let saved = 'dark';
+  try{ saved = localStorage.getItem('gpu_mcp_theme') || 'dark'; }catch(_){}
+  applyTheme(saved === 'light' ? 'light' : 'dark');
+}
+function applyTheme(t){
+  document.documentElement.dataset.theme = t;
+  $('btnTheme').textContent = t === 'light' ? '🌙 深色' : '☀ 浅色';
+  try{ localStorage.setItem('gpu_mcp_theme', t); }catch(_){}
+}
 
 function toast(msg, err=false){
   const el = $('toast');
   el.textContent = msg;
-  el.className = 'toast show' + (err ? ' err' : '');
+  el.className = 'toast show ' + (err ? 'err' : 'ok');
   clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.remove('show'), 4200);
 }
@@ -283,6 +623,16 @@ async function api(path, body=null){
   const d = await r.json();
   if(!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
   return d;
+}
+
+function switchTab(tab){
+  for(const b of document.querySelectorAll('#tabs button[data-tab]')){
+    b.classList.toggle('active', b.dataset.tab === tab);
+  }
+  for(const sec of document.querySelectorAll('section[id^="tab-"]')){
+    sec.classList.toggle('hide', sec.id !== 'tab-' + tab);
+  }
+  $('pageTitle').textContent = TAB_TITLES[tab] || 'MCP Harbor';
 }
 
 function makeModuleChecks(containerId, selected){
@@ -305,45 +655,152 @@ function readModuleChecks(containerId){
 function esc(s){ const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
 function fmtBytes(b){ if(b < 1024) return b + ' B'; if(b < 1048576) return (b/1024).toFixed(1) + ' KB'; return (b/1048576).toFixed(1) + ' MB'; }
 
+function ringSvg(pct, label, color){
+  const p = Math.max(0, Math.min(100, Math.round(pct || 0)));
+  const circ = 226.2;
+  const off = (circ * (1 - p / 100)).toFixed(1);
+  return `<div class="ring-box"><svg viewBox="0 0 84 84" width="84" height="84"><circle class="ring-track" cx="42" cy="42" r="36"/><circle class="ring-fill" cx="42" cy="42" r="36" stroke="${color}" stroke-dasharray="${circ}" stroke-dashoffset="${off}"/></svg><div class="ring-center"><b>${p}%</b><span>${esc(label)}</span></div></div>`;
+}
+
+function buildPeerSnippet(peer, mode, reveal){
+  const tok = reveal ? peer.token : (peer.token.slice(0, 8) + '••••••••' + peer.token.slice(-6));
+  const baseUrl = `http://${peer.listen_ip}:${STATE.port}`;
+  if(mode === 'http'){
+    return JSON.stringify({
+      mcpServers: {
+        gpu: {
+          type: 'http',
+          url: baseUrl + '/mcp',
+          headers: { Authorization: 'Bearer ' + tok }
+        }
+      }
+    }, null, 2);
+  }
+  return JSON.stringify({
+    mcpServers: {
+      gpu: {
+        command: 'python3',
+        args: ['/path/to/gpu_mcp_client.py', '--url', baseUrl, '--token', tok, 'stdio']
+      }
+    }
+  }, null, 2);
+}
+
+function copyText(text, label){
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(() => toast('已复制 ' + label)).catch(() => fallbackCopy(text, label));
+  } else {
+    fallbackCopy(text, label);
+  }
+}
+function fallbackCopy(text, label){
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try{ document.execCommand('copy'); toast('已复制 ' + label); }catch(_){ toast('复制失败，请手动选中复制', true); }
+  ta.remove();
+}
+
 function render(){
   if(!STATE) return;
-  $('verPill').textContent = 'v' + STATE.version;
+  $('verPill').textContent = 'v' + STATE.version + ' · Local GPU';
+
+  // Rail dock & counters
   const ls = STATE.listeners || [];
-  $('listenPill').textContent = ls.length ? ('监听: ' + ls.map(ip => ip + ':' + STATE.port).join(', ')) : '尚未配置监听对端';
-  $('listenPill').className = 'pill ' + (ls.length ? 'ok' : 'warn');
+  $('listenDot').className = 'dot ' + (ls.length ? 'ok' : 'warn');
+  $('listenTitle').textContent = ls.length ? `监听已就绪 (${ls.length} 接口)` : '尚未绑定对端';
+  $('listenPill').innerHTML = ls.length ? ls.map(ip => esc(ip + ':' + STATE.port)).join('<br>') : '前往「对端 & 接入」添加私网对端';
   const cs = STATE.compact_schema || {};
-  $('schemaPill').textContent = `Compact ${cs.tool_count || 5} 工具 (~${cs.est_tokens || 750} tok 覆盖 7 引擎)`;
+  $('schemaPill').textContent = `Compact ${cs.tool_count || 5} 工具 (~${cs.est_tokens || 750} tok)`;
+
+  const peers = STATE.peers || [];
+  const dirs = STATE.allowed_dirs || [];
+  const jobs = STATE.jobs || [];
+  const activeJobs = jobs.filter(j => j.status === 'running' || j.status === 'queued').length;
+  $('cntPeers').textContent = peers.length;
+  $('cntDirs').textContent = dirs.length;
+  $('cntJobs').textContent = activeJobs || jobs.length;
+  $('cntJobs').className = 'nav-cnt' + (activeJobs ? ' live' : '');
+
   const dp = STATE.device_profile || {};
   $('personaPill').textContent = dp.strategy === 'redact'
     ? '防指纹: 严格脱敏模式'
-    : `伪装: ${dp.gpu_name || 'RTX 5090'} · ${dp.hostname || 'WS'} · ${dp.timezone || 'UTC'}`;
+    : `伪装: ${dp.gpu_name || 'RTX 5090'} · ${dp.timezone || 'UTC'}`;
+  const sb = (STATE.engines_status || {}).sandbox || {};
+  $('kernelPill').textContent = sb.installed ? `内核沙箱: ${sb.kernel_backend || 'ready'}` : '内核沙箱未就绪';
+  $('kernelPill').className = 'pill ' + (sb.installed ? 'cy' : 'bad');
   $('ttlDays').textContent = STATE.workspace_ttl_days || 14;
 
-  // Metrics
+  // Overview Hero KPIs (Persona Card + VRAM Gauge + RAM/Active Gauge)
   const m = STATE.metrics || {};
-  const ram = m.ram ? `${(m.ram.total_gb - m.ram.free_gb).toFixed(1)} / ${m.ram.total_gb.toFixed(1)} GB (可用 ${m.ram.free_gb.toFixed(1)} GB)` : 'N/A';
   const ramPct = m.ram ? Math.min(100, Math.round((1 - m.ram.free_gb / m.ram.total_gb) * 100)) : 0;
-  const vram = m.vram ? `${(m.vram.used_mb/1024).toFixed(1)} / ${(m.vram.total_mb/1024).toFixed(1)} GB (可用 ${(m.vram.free_mb/1024).toFixed(1)} GB)` : '未检测到 NVML';
+  const ramText = m.ram ? `${(m.ram.total_gb - m.ram.free_gb).toFixed(1)} <small>/ ${m.ram.total_gb.toFixed(1)} GB</small>` : 'N/A';
+  const ramSub = m.ram ? `可用 ${m.ram.free_gb.toFixed(1)} GB · 活跃槽位 ${m.in_use || 0}/${m.maximum || '自动'}` : '自动调度';
   const vramPct = m.vram ? Math.min(100, Math.round((m.vram.used_mb / m.vram.total_mb) * 100)) : 0;
+  const vramText = m.vram ? `${(m.vram.used_mb/1024).toFixed(1)} <small>/ ${(m.vram.total_mb/1024).toFixed(1)} GB</small>` : '未检测到 NVML';
+  const vramSub = m.vram ? `可用 ${(m.vram.free_mb/1024).toFixed(1)} GB · 活跃: ${(m.active_engines||[]).join(', ') || '空闲'}` : '仅 CPU / 沙箱模式';
+  const vramColor = vramPct > 85 ? 'var(--bad)' : (vramPct > 65 ? 'var(--warn)' : 'var(--cyan)');
+  const ramColor = ramPct > 85 ? 'var(--bad)' : 'var(--ok)';
+
   $('metricCards').innerHTML = `
-    <div class="card"><h2>宿主机内存 (RAM)</h2><div>${esc(ram)}</div><div class="bar"><i style="width:${ramPct}%"></i></div></div>
-    <div class="card"><h2>宿主机显存 (VRAM)</h2><div>${esc(vram)}</div><div class="bar"><i style="width:${vramPct}%"></i></div></div>
-    <div class="card"><h2>活跃算力实例</h2><div style="font-size:20px;font-weight:700">${m.in_use || 0} <span class="muted">/ 上限 ${m.maximum || '自动'}</span></div><div class="muted">${(m.active_engines||[]).join(', ') || '当前空闲'}</div></div>
+    <div class="card accent-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span class="eyebrow">ACTIVE PERSONA &amp; SHIELD</span>
+        <button class="btn sm" type="button" data-jump-tab="fingerprint">自定义伪装</button>
+      </div>
+      <div class="persona-name">${esc(dp.strategy === 'redact' ? '严格脱敏模式' : (dp.gpu_name || 'NVIDIA GeForce RTX 5090'))}</div>
+      <div class="mono muted">${esc(dp.hostname || 'WS-HOST')} · ${esc(dp.timezone || 'UTC')} · ${esc(dp.locale || 'en_US.UTF-8')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+        <span class="pill ok">EXIF/GLB 自动剥离</span>
+        <span class="pill acc">${esc(cs.tool_count || 5)} 顶层工具</span>
+      </div>
+    </div>
+    <div class="card gauge-card">
+      ${ringSvg(vramPct, 'VRAM', vramColor)}
+      <div style="min-width:0">
+        <div class="kpi-title">宿主机显存 (VRAM)</div>
+        <div class="kpi-main">${vramText}</div>
+        <div class="mono muted">${esc(vramSub)}</div>
+      </div>
+    </div>
+    <div class="card gauge-card">
+      ${ringSvg(ramPct, 'RAM', ramColor)}
+      <div style="min-width:0">
+        <div class="kpi-title">系统内存 &amp; 并发实例</div>
+        <div class="kpi-main">${ramText}</div>
+        <div class="mono muted">${esc(ramSub)}</div>
+      </div>
+    </div>
   `;
 
-  // Engines
+  // Engines (all 7: sandbox + 6 GPU engines)
   const ps = STATE.privacy_setup || {};
   $('privStatus').textContent = ps.message || '';
   if(ps.status === 'running') setTimeout(refresh, 2000);
   const ec = $('engineCards'); ec.innerHTML = '';
   for(const [k, v] of Object.entries(STATE.engines_status || {})){
-    let badge = '';
-    if(k === 'comfyui') badge = v.online ? '<span class="pill ok">在线</span>' : '<span class="pill warn">离线</span>';
-    else if(k === 'sandbox') badge = v.installed ? `<span class="pill ok">内核隔离 (${esc(v.kernel_backend||'')})</span>` : '<span class="pill bad">无内核沙箱</span>';
-    else badge = !v.installed ? '<span class="pill">未配置路径</span>' : (v.network_isolated ? '<span class="pill ok">已隔离</span>' : '<span class="pill warn">未隔离</span>');
+    let badge = '', cls = '', dotCls = '';
+    if(k === 'comfyui'){
+      badge = v.online ? '<span class="pill ok">在线</span>' : '<span class="pill warn">离线</span>';
+      cls = v.online ? 'is-ok' : 'is-warn'; dotCls = v.online ? 'ok' : 'warn';
+    } else if(k === 'sandbox'){
+      badge = v.installed ? `<span class="pill cy">${esc(v.kernel_backend || '内核隔离')}</span>` : '<span class="pill bad">无内核沙箱</span>';
+      cls = v.installed ? 'is-cy' : 'is-bad'; dotCls = v.installed ? 'ok' : 'bad';
+    } else if(!v.installed){
+      badge = '<span class="pill">未配置</span>';
+    } else if(v.network_isolated){
+      badge = '<span class="pill ok">已隔离</span>'; cls = 'is-ok'; dotCls = 'ok';
+    } else {
+      badge = '<span class="pill warn">未隔离</span>'; cls = 'is-warn'; dotCls = 'warn';
+    }
     const div = document.createElement('div');
-    div.className = 'card';
-    div.innerHTML = `<h2>${esc(k)} ${badge}</h2><div class="muted">运行中: ${v.running || 0}${v.connected ? ' · MCP 已就绪' : ''}</div>`;
+    div.className = 'eng-tile ' + cls;
+    div.innerHTML = `
+      <div class="eng-top">
+        <span class="eng-name"><i class="dot ${dotCls}"></i>${esc(k)}</span>
+        ${badge}
+      </div>
+      <div class="mono muted">运行中: ${v.running || 0}${v.connected ? ' · MCP 已就绪' : ''}${k === 'sandbox' && v.installed ? ' · 100% 离线' : ''}</div>`;
     ec.append(div);
   }
 
@@ -351,73 +808,105 @@ function render(){
   const wfs = STATE.workflows || [];
   $('wfCount').textContent = `${wfs.length} 个`;
   $('wfList').innerHTML = wfs.length
-    ? wfs.map(w => `<span class="pill ${w.available ? 'ok' : 'bad'}" style="margin:3px">${esc(w.name || w.id)}</span>`).join('')
-    : '暂无已导入或扫描到的 ComfyUI 工作流。';
+    ? wfs.map(w => `<span class="pill ${w.available ? 'ok' : 'bad'}">${esc(w.name || w.id)}</span>`).join('')
+    : '<span class="muted">暂无已扫描到的 ComfyUI 工作流。</span>';
+
+  // Overview recent jobs (top 5)
+  const ovJ = $('ovJobs');
+  if(!jobs.length){
+    ovJ.innerHTML = '<div class="muted">暂无任务记录，远端调用后自动实时更新。</div>';
+  } else {
+    ovJ.innerHTML = jobs.slice(0, 5).map(j => {
+      const stCls = j.status === 'succeeded' ? 'ok' : (j.status === 'failed' ? 'bad' : (j.status === 'running' ? 'cy' : 'warn'));
+      return `<div class="list-row" style="padding:8px 0;align-items:center">
+        <div style="min-width:0"><strong class="mono">${esc(j.id.slice(0,8))}</strong> <span class="muted">${esc(j.engine)} / ${esc(j.operation)} · ${esc(j.project_id||'-')}</span></div>
+        <span class="pill ${stCls}">${esc(j.status)}</span>
+      </div>`;
+    }).join('');
+  }
 
   // Peers
   const peerEl = $('peerList'); peerEl.innerHTML = '';
-  for(const peer of STATE.peers || []){
-    const url = `http://${peer.listen_ip}:${STATE.port}/mcp`;
-    const snippet = JSON.stringify({
-      mcpServers: {
-        'gpu': {
-          type: 'http',
-          url: url,
-          headers: { Authorization: 'Bearer ' + peer.token }
-        }
-      }
-    }, null, 2);
-    const cliCmd = `python gpu_mcp_client.py --url ${url} --token ${peer.token}`;
+  for(const peer of peers){
+    const mode = peerSnippetMode[peer.id] || 'stdio';
+    const reveal = !!peerTokenVisible[peer.id];
+    const shownSnip = buildPeerSnippet(peer, mode, reveal);
     const box = document.createElement('div');
-    box.className = 'row';
-    box.style.flexDirection = 'column'; box.style.alignItems = 'stretch';
+    box.className = 'peer-card';
     box.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <div><strong>${esc(peer.name)}</strong> <span class="pill ${peer.enabled?'ok':'bad'}">${esc(peer.network_type)}</span> <span class="pill">桌面引擎脚本:${peer.allow_scripts?'开':'关'}</span></div>
+      <div class="peer-hd">
+        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+          <strong>${esc(peer.name)}</strong>
+          <span class="pill ${peer.enabled?'ok':'bad'}">${esc(peer.network_type)}</span>
+          <span class="pill">桌面引擎脚本:${peer.allow_scripts?'开':'关'}</span>
+        </div>
         <div class="actions">
-          <button class="btn" data-edit-peer="${esc(peer.id)}">编辑</button>
-          <button class="btn" data-rot-peer="${esc(peer.id)}">轮换 Token</button>
-          <button class="btn danger" data-del-peer="${esc(peer.id)}">删除</button>
+          <button class="btn sm" type="button" data-edit-peer="${esc(peer.id)}">编辑</button>
+          <button class="btn sm" type="button" data-rot-peer="${esc(peer.id)}">轮换 Token</button>
+          <button class="btn sm danger" type="button" data-del-peer="${esc(peer.id)}">删除</button>
         </div>
       </div>
-      <div class="muted mono">${esc(peer.peer_ip)} → ${esc(peer.listen_ip)}:${STATE.port} · 引擎: ${(peer.allowed_modules||[]).join(', ')}</div>
-      <div class="muted mono">Stdio代理/同步: ${esc(cliCmd)}</div>
-      <pre>${esc(snippet)}</pre>`;
+      <div class="mono muted">${esc(peer.peer_ip)} → ${esc(peer.listen_ip)}:${STATE.port} · 模块: ${(peer.allowed_modules||[]).join(', ')}</div>
+      <div class="snip-bar">
+        <div class="seg-mini">
+          <button type="button" class="${mode==='stdio'?'active':''}" data-peer-mode="${esc(peer.id)}:stdio">Stdio 代理 (含文件直传)</button>
+          <button type="button" class="${mode==='http'?'active':''}" data-peer-mode="${esc(peer.id)}:http">原生 HTTP</button>
+        </div>
+        <div class="actions">
+          <button class="btn sm" type="button" data-peer-reveal="${esc(peer.id)}">${reveal ? '隐藏 Token' : '显示 Token'}</button>
+          <button class="btn sm primary" type="button" data-peer-copy="${esc(peer.id)}">复制 MCP JSON</button>
+        </div>
+      </div>
+      <pre class="code-box">${esc(shownSnip)}</pre>`;
     peerEl.append(box);
   }
-  if(!(STATE.peers||[]).length) peerEl.innerHTML = '<div class="muted">尚未配置对端，点击右侧“填入 Win11 VM 预设”快速添加。</div>';
+  if(!peers.length){
+    peerEl.innerHTML = '<div class="muted">尚未配置对端，点击右侧「私网 VM 模板」或「Tailscale 预设」快速创建。</div>';
+  }
 
-  // Approved Dirs
+  // Approved Dirs (with tactile toggle switches from Concept C)
   const dirEl = $('dirList'); dirEl.innerHTML = '';
-  for(const d of STATE.allowed_dirs || []){
+  for(const d of dirs){
     const box = document.createElement('div');
-    box.className = 'row';
+    box.className = 'list-row';
+    const roOn = !d.read_only;
+    const scOn = !!d.allow_scripts;
+    const gitOn = d.allow_git !== false;
+    const depOn = d.allow_deps !== false;
     box.innerHTML = `
       <div style="min-width:0;flex:1">
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <strong>${esc(d.name || d.id)}</strong>
-          <span class="pill acc mono">${esc(d.id)}</span>
-          <span class="pill btn-pill ${d.read_only?'warn':'ok'}" data-toggle-ro="${esc(d.id)}" title="点击切换读写/只读">${d.read_only?'只读':'读写'}</span>
-          <span class="pill btn-pill ${d.allow_scripts?'ok':''}" data-toggle-sc="${esc(d.id)}" title="点击开关沙箱脚本">脚本:${d.allow_scripts?'开':'关'}</span>
-          ${d.read_only ? '' : `<span class="pill btn-pill ${d.allow_git!==false?'ok':''}" data-toggle-git="${esc(d.id)}" title="点击开关远端 git 操作（支持 pull/push/commit/branch/status 等全部安全 git 命令；严格禁止 gh）">Git:${d.allow_git!==false?'开':'关'}</span>`}
-          ${d.read_only ? '' : `<span class="pill btn-pill ${d.allow_deps!==false?'ok':''}" data-toggle-deps="${esc(d.id)}" title="点击开关远端依赖下载（pip/uv/npm/pnpm/yarn/mvn/gradle fetch/cargo/go/composer；自动隔离到工作区 .venv / node_modules / .m2，禁止构建脚本逃逸）">依赖:${d.allow_deps!==false?'开':'关'}</span>`}
-          <span class="muted">对端: ${(d.allowed_peers||[]).map(esc).join(', ')}</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <strong style="font-size:13.5px">${esc(d.name || d.id)}</strong>
+          <span class="pill cy mono">${esc(d.id)}</span>
+          <span class="muted">授权对端: ${(d.allowed_peers||[]).map(esc).join(', ')}</span>
         </div>
-        <div class="muted mono" style="margin-top:3px">${esc(d.path)}</div>
+        <div class="mono muted" style="margin-top:3px">${esc(d.path)}</div>
+        <div class="sw-group">
+          <button type="button" class="sw-btn ${roOn ? 'on' : 'warn-on'}" data-toggle-ro="${esc(d.id)}" title="点击切换读写/只读">
+            <span class="sw-track"></span>${d.read_only ? '仅只读' : '可读写'}
+          </button>
+          <button type="button" class="sw-btn ${scOn ? 'on' : ''}" data-toggle-sc="${esc(d.id)}" title="点击开关沙箱脚本">
+            <span class="sw-track"></span>沙箱脚本
+          </button>
+          ${d.read_only ? '' : `<button type="button" class="sw-btn ${gitOn ? 'on' : ''}" data-toggle-git="${esc(d.id)}" title="允许全部安全 git 操作；严格禁止 gh"><span class="sw-track"></span>Git 同步</button>`}
+          ${d.read_only ? '' : `<button type="button" class="sw-btn ${depOn ? 'on' : ''}" data-toggle-deps="${esc(d.id)}" title="允许 pip/uv/npm/mvn/gradle/cargo/go 等安全依赖下载"><span class="sw-track"></span>依赖下载</button>`}
+        </div>
       </div>
       <div class="actions">
-        <button class="btn" data-open-dir="${esc(d.id)}">📂 打开</button>
-        <button class="btn" data-edit-dir="${esc(d.id)}">编辑</button>
-        <button class="btn danger" data-del-dir="${esc(d.id)}">移除</button>
+        <button class="btn sm" type="button" data-open-dir="${esc(d.id)}">打开目录</button>
+        <button class="btn sm" type="button" data-edit-dir="${esc(d.id)}">编辑</button>
+        <button class="btn sm danger" type="button" data-del-dir="${esc(d.id)}">移除</button>
       </div>`;
     dirEl.append(box);
   }
-  if(!(STATE.allowed_dirs||[]).length) dirEl.innerHTML = '<div class="muted">尚未放行宿主机目录 — 点击上方「📁 选择目录」即可快速添加（默认也可直接使用按需创建的临时工作区）。</div>';
+  if(!dirs.length){
+    dirEl.innerHTML = '<div class="muted">尚未放行宿主机目录 — 点击上方「选择目录」即可快速添加（默认也可直接使用按需创建的临时工作区）。</div>';
+  }
   const dpEl = $('dirPeers');
   const prevChecked = new Set([...dpEl.querySelectorAll('input[type=checkbox]:checked')].map(c => c.value));
   const hadBoxes = dpEl.children.length > 0;
   dpEl.innerHTML = '';
-  for(const peer of STATE.peers || []){
+  for(const peer of peers){
     const lbl = document.createElement('label');
     const cb = document.createElement('input');
     cb.type = 'checkbox'; cb.value = peer.id; cb.checked = hadBoxes ? prevChecked.has(peer.id) : true;
@@ -425,14 +914,16 @@ function render(){
     dpEl.append(lbl);
   }
 
-  // Workspaces
+  // Ephemeral Workspaces
   const wsBody = $('wsRows'); wsBody.innerHTML = '';
   for(const w of STATE.workspaces || []){
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td><span class="pill">${esc(w.peer_id)}</span></td><td class="mono">${esc(w.workspace_id)}</td><td>${w.files}</td><td>${fmtBytes(w.bytes)}</td><td><div class="actions"><button class="btn" data-open-ws="${esc(w.peer_id)}/${esc(w.workspace_id)}">📂 打开</button><button class="btn danger" data-del-ws="${esc(w.peer_id)}/${esc(w.workspace_id)}">删除缓存</button></div></td>`;
+    tr.innerHTML = `<td><span class="pill">${esc(w.peer_id)}</span></td><td class="mono">${esc(w.workspace_id)}</td><td>${w.files}</td><td class="mono">${fmtBytes(w.bytes)}</td><td><div class="actions"><button class="btn sm" type="button" data-open-ws="${esc(w.peer_id)}/${esc(w.workspace_id)}">打开</button><button class="btn sm danger" type="button" data-del-ws="${esc(w.peer_id)}/${esc(w.workspace_id)}">删除缓存</button></div></td>`;
     wsBody.append(tr);
   }
-  if(!(STATE.workspaces||[]).length) wsBody.innerHTML = '<tr><td colspan="5" class="muted">当前无临时工作区缓存（客户端首次同步或调用引擎时自动创建）。</td></tr>';
+  if(!(STATE.workspaces||[]).length){
+    wsBody.innerHTML = '<tr><td colspan="5" class="muted">当前无临时工作区缓存（客户端首次同步或调用引擎时自动创建）。</td></tr>';
+  }
 
   // Device persona inputs
   const presets = STATE.device_presets || {};
@@ -468,7 +959,7 @@ function render(){
     $('fpLocale').value = dp.locale || 'en_US.UTF-8';
   }
 
-  // Engine inputs (do not overwrite while admin is actively editing)
+  // Engine inputs
   if(!enginesDirty){
     const ecg = STATE.engines_config || {};
     $('eComfyUrl').value = ecg.comfy_url || 'http://127.0.0.1:8188';
@@ -486,13 +977,16 @@ function render(){
 
   // Jobs
   const tb = $('jobRows'); tb.innerHTML = '';
-  for(const j of STATE.jobs || []){
+  for(const j of jobs){
     const tr = document.createElement('tr');
-    const stCls = j.status === 'succeeded' ? 'ok' : (j.status === 'failed' ? 'bad' : 'warn');
+    const stCls = j.status === 'succeeded' ? 'ok' : (j.status === 'failed' ? 'bad' : (j.status === 'running' ? 'cy' : 'warn'));
     const detail = j.error ? esc(j.error) : ((j.artifacts||[]).map(a => `${esc(a.filename)} (${esc(String(a.artifact_id||'').slice(0,8))})`).join(', ') || '—');
     const canCancel = j.status === 'queued' || j.status === 'running';
-    tr.innerHTML = `<td class="mono">${esc(j.id.slice(0,8))}</td><td>${esc(j.engine)} / ${esc(j.operation)}</td><td>${esc(j.project_id||'-')}</td><td><span class="pill ${stCls}">${esc(j.status)}</span></td><td>${detail}</td><td>${canCancel ? `<button class="btn danger" data-cancel-job="${esc(j.id)}">取消</button>` : ''}</td>`;
+    tr.innerHTML = `<td class="mono">${esc(j.id.slice(0,8))}</td><td>${esc(j.engine)} / ${esc(j.operation)}</td><td class="mono">${esc(j.project_id||'-')}</td><td><span class="pill ${stCls}">${esc(j.status)}</span></td><td class="muted">${detail}</td><td>${canCancel ? `<button class="btn sm danger" type="button" data-cancel-job="${esc(j.id)}">取消</button>` : ''}</td>`;
     tb.append(tr);
+  }
+  if(!jobs.length){
+    tb.innerHTML = '<tr><td colspan="6" class="muted">暂无任务记录。</td></tr>';
   }
 }
 
@@ -506,14 +1000,12 @@ async function refresh(){
 
 $('tabs').addEventListener('click', e => {
   const btn = e.target.closest('button[data-tab]');
-  if(!btn) return;
-  for(const b of $('tabs').children) b.classList.toggle('active', b === btn);
-  for(const sec of document.querySelectorAll('section[id^="tab-"]')) sec.classList.toggle('hide', sec.id !== 'tab-' + btn.dataset.tab);
+  if(btn) switchTab(btn.dataset.tab);
 });
 
 $('btnRefresh').onclick = refresh;
 $('btnTheme').onclick = () => {
-  document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
 };
 $('btnPrivacy').onclick = async () => {
   try{ const r = await api('/api/privacy/setup', {}); toast(r.message || '已触发防火墙隔离配置'); setTimeout(refresh, 3000); }
@@ -578,10 +1070,10 @@ $('btnPickDir').onclick = async () => {
     if(!r.cancelled && r.path){
       $('dirPath').value = r.path;
       if(!editingDirId && !$('dirId').value.trim()) $('dirId').value = r.suggested_id || '';
-      toast('已选目录: ' + r.path + '，点击「放行目录」即可生效');
+      toast('已选目录: ' + r.path + '，点击「+ 放行目录」即可生效');
     }
   }catch(e){ toast(e.message, true); }
-  finally{ btn.disabled = false; btn.textContent = '📁 选择目录'; }
+  finally{ btn.disabled = false; btn.textContent = '选择目录'; }
 };
 
 $('btnPickWfDir').onclick = async () => {
@@ -720,6 +1212,32 @@ $('btnSaveEngines').onclick = async () => {
 };
 
 document.body.addEventListener('click', async e => {
+  const jt = e.target.closest('[data-jump-tab]');
+  if(jt){ switchTab(jt.dataset.jumpTab); return; }
+
+  const pm = e.target.closest('[data-peer-mode]');
+  if(pm){
+    const idx = pm.dataset.peerMode.lastIndexOf(':');
+    peerSnippetMode[pm.dataset.peerMode.slice(0, idx)] = pm.dataset.peerMode.slice(idx + 1);
+    render();
+    return;
+  }
+  const pr = e.target.closest('[data-peer-reveal]');
+  if(pr){
+    const pid = pr.dataset.peerReveal;
+    peerTokenVisible[pid] = !peerTokenVisible[pid];
+    render();
+    return;
+  }
+  const pc = e.target.closest('[data-peer-copy]');
+  if(pc){
+    const p = (STATE.peers || []).find(x => x.id === pc.dataset.peerCopy);
+    if(!p) return;
+    const mode = peerSnippetMode[p.id] || 'stdio';
+    copyText(buildPeerSnippet(p, mode, true), mode === 'stdio' ? 'Stdio 代理 MCP JSON' : '原生 HTTP MCP JSON');
+    return;
+  }
+
   const epr = e.target.closest('[data-edit-peer]');
   if(epr){
     const p = STATE.peers.find(x => x.id === epr.dataset.editPeer);
@@ -728,6 +1246,7 @@ document.body.addEventListener('click', async e => {
     $('peerNet').value = p.network_type; $('peerToken').value = p.token;
     $('peerEnabled').checked = p.enabled; $('peerScripts').checked = !!p.allow_scripts;
     makeModuleChecks('peerModules', p.allowed_modules);
+    toast('已载入对端「' + p.name + '」到右侧编辑表单');
     return;
   }
   const od = e.target.closest('[data-open-dir]');
@@ -802,6 +1321,7 @@ document.body.addEventListener('click', async e => {
   if(cj){ try{ const r = await api('/api/jobs/cancel', {job_id: cj.dataset.cancelJob}); STATE = r.state; render(); toast('已请求取消任务'); }catch(err){ toast(err.message, true); } return; }
 });
 
+initTheme();
 refresh();
 setInterval(refresh, 10000);
 </script>
